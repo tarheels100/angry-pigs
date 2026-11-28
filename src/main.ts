@@ -16,8 +16,7 @@ import { createParticleSystem } from './fx/particles.ts';
 import { createTrail } from './fx/trail.ts';
 import { createDebris } from './fx/debris.ts';
 import { createSfx } from './audio/sfx.ts';
-import { createMusicPlayer, type MusicPlayer } from './audio/playback.ts';
-import { installAuthoredTracks } from './audio/trackLibrary.ts';
+import { createMusicEngine, type MusicEngine } from './audio/tronEngine.ts';
 import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts';
 import { WORLD, LEVELS, levelAt, loadLevel } from './levels/index.ts';
 import { draftFromJson, draftToJson, type Draft } from './levels/draft.ts';
@@ -153,21 +152,46 @@ if (!canvas || !hudEl || !appEl) {
   /** Fragments of destroyed blocks: they fall, pile on the ground, and fade (M16). */
   const debris = createDebris({ groundTop: game.groundTop() });
   const sfx = createSfx();
-  /** Generated per-stage soundtrack (M22): composed from the level, played by Tone's
-   * transport. Silent until a pointer gesture unlocks audio, and a started track begins at
-   * Tone's current position, so a paused menu never queues a burst (docs/adr.md D40). */
-  const music = createMusicPlayer({ getContext: () => sfx.unlock() });
+  /** Procedural stage soundtrack (M25, docs/adr.md D45): a section graph performed by the engine,
+   * not a fixed loop. Silent until a pointer gesture unlocks audio, and it mixes through its own
+   * output gain so the impact blips keep their levels (docs/adr.md D40, D45). */
+  const music: MusicEngine = createMusicEngine({ getContext: () => sfx.unlock() });
   sfx.attach(bus);
-  // Hand-authored tracks win over generated ones for the stages they are keyed to
-  // (docs/music-interface.md). Registered once, before any track starts.
-  installAuthoredTracks();
 
-  /** Name the stage, its track if music is on, and how to fire (M17, playtest item 2). */
+  /** Gameplay energy drives the engine: filters open and layers thicken as the round heats up. */
+  const INTENSITY: Record<string, number> = {
+    ready: 0.25,
+    aiming: 0.35,
+    in_flight: 0.7,
+    settling: 0.85,
+    won: 1,
+    lost: 0.2,
+    no_ammo: 0.45,
+  };
+  bus.on('phaseChanged', (e) => {
+    music.setIntensity(INTENSITY[e.phase] ?? 0.5);
+  });
+
+  /** Name the stage, the music if it is running, and how to fire (M17, playtest item 2). */
   function announceTrack(levelId: string, ammo: number): void {
-    const track = options.music ? music.trackName() : null;
+    const info = music.info();
+    // The section is blank until the scheduler's first tick, so name just the recipe when it is.
+    const track =
+      options.music && info.running && info.name ? `${info.name}${info.section ? ` · ${info.section}` : ''}` : null;
     hud.message(
       `${levelId} · ${track ?? (options.music ? 'no sound' : 'music off')} · ${ammo} pigs · drag to aim, release to fire · Esc menu`,
     );
+  }
+
+  /** Start the recipe and name it only once the engine really has a graph: `start` is async,
+   * so announcing at call time would read a blank stage/section (M25). */
+  function startMusic(levelId: string, ammo: number): void {
+    if (!options.music) {
+      void music.stop();
+      announceTrack(levelId, ammo);
+      return;
+    }
+    void music.start(levelId).then(() => announceTrack(levelId, ammo));
   }
   // Registered after the game is built, so the first stage is announced explicitly.
   // Narrow read-only seam for browser tests (docs/browser-testing.md); nothing in the
@@ -185,7 +209,15 @@ if (!canvas || !hudEl || !appEl) {
     __viewport?: () => { cssWidth: number; cssHeight: number };
     __trail?: unknown;
     __debris?: unknown;
-    __music?: unknown;
+    /** Live soundtrack (M25): what the engine is playing and how loud its bus is. `start` is the
+     * game's own API, exposed so a test can ask for a stage id the shipped levels do not have. */
+    __music?: {
+      playing: () => boolean;
+      info: () => { stage: string | null; name: string | null; bpm: number | null; section: string; bar: number; intensity: number };
+      peak: () => number;
+      contextState: () => string;
+      start: (stageId: string) => Promise<void>;
+    };
     /** Blasts observed since load; the browser test asserts a bomb actually detonated. */
     __explosions?: number;
     /** Where each blast happened and how far it reached, so a test can measure displacement
@@ -212,17 +244,19 @@ if (!canvas || !hudEl || !appEl) {
   };
 
   bus.on('levelLoaded', (e) => {
-    // Soundtrack wiring lives here, not in the event handler chain: the option decides
-    // whether a track runs at all (playtest item 2).
-    if (options.music) music.start(e.levelId);
-    else music.stop();
-    announceTrack(e.levelId, e.ammo);
+    // Soundtrack wiring lives here, not in the game: the option decides whether a recipe runs at
+    // all (playtest item 2). A stage the editor invented has no recipe of its own, so the engine
+    // performs stage-01's (docs/music-interface.md).
+    music.setIntensity(INTENSITY[game.rules.snapshot().phase] ?? 0.5);
+    startMusic(e.levelId, e.ammo);
   });
 
   bus.on('impact', (e) => {
     const at = game.entities.get(e.aId) ?? game.entities.get(e.bId);
     if (at) particles.spawnBurst({ x: at.x, y: at.y }, theme.palette.outline, Math.min(8, 2 + Math.round(e.energy / 60)), 180);
     camera.shake(Math.min(0.6, e.energy / 300));
+    // A stinger on the next 16th, loudness following the impact (docs/music-interface.md).
+    music.hit(Math.min(1, Math.max(0.2, e.energy / 300)));
   });
 
   bus.on('explosion', (e) => {
@@ -232,6 +266,7 @@ if (!canvas || !hudEl || !appEl) {
     (debug.__blasts ??= []).push({ x: e.x, y: e.y, radius: e.radius });
     particles.spawnBurst({ x: e.x, y: e.y }, theme.palette.flash, 26, e.radius * 2.2);
     camera.shake(1);
+    music.hit(1);
     if (options.debris) {
       debris.spawnFrom(
         { id: 'blast', kind: 'block', shape: 'box', material: 'glass', x: e.x, y: e.y, angle: 0, vx: 0, vy: 0, sleeping: false, destroyed: true, health: 0, impactEnergy: 0, halfWidth: e.radius / 3, halfHeight: e.radius / 3 },
@@ -354,14 +389,14 @@ if (!canvas || !hudEl || !appEl) {
     theme = getTheme(themeId);
     renderer.setTheme(theme);
     sfx.setMuted(!options.sound);
-    // The soundtrack is off unless the player turns it on (playtest item 2): the M17
-    // generator stays available, but it must not run by default.
+    // The soundtrack is off unless the player turns it on (playtest item 2): the stage recipe
+    // only runs when the option says so.
     if (options.music) {
-      music.start(levelAt(levelIndex).name);
-      // The HUD names the track, so turning the option on says so in the same place a
-      // level load says it.
+      startMusic(levelAt(levelIndex).name, game.rules.snapshot().ammoLeft);
+    } else {
+      void music.stop();
       announceTrack(levelAt(levelIndex).name, game.rules.snapshot().ammoLeft);
-    } else music.stop();
+    }
     // Turning an effect off also removes what is already on screen.
     if (!options.trail) trail.reset();
     if (!options.debris) debris.clear();
@@ -526,9 +561,8 @@ if (!canvas || !hudEl || !appEl) {
   // Paint immediately: the title screen opens right after this and pauses the loop, so the
   // frozen frame has to be on the canvas already (playtest item 1).
   drawFrame();
-  // Announce the first stage after the loop exists; the track itself starts on Tone's clock.
-  if (options.music) music.start(levelAt(levelIndex).name);
-  announceTrack(levelAt(levelIndex).name, game.rules.snapshot().ammoLeft);
+  // Announce the first stage after the loop exists; the recipe itself starts on Tone's clock.
+  startMusic(levelAt(levelIndex).name, game.rules.snapshot().ammoLeft);
 
   // Playtest item 1: the game opens on the title screen. This runs after the loop exists,
   // so opening the overlay really pauses it; the player dismisses the menu to play.
@@ -550,8 +584,15 @@ if (!canvas || !hudEl || !appEl) {
   debug.__trail = trail;
   // Same seam for debris heaps (M16).
   debug.__debris = debris;
-  // Same seam for the generated soundtrack (M17): the HUD and tests read the track name.
-  debug.__music = music;
+  // Same seam for the stage soundtrack (M25): the HUD and tests read what is playing,
+  // and `peak()` proves the scheduler is making signal rather than just claiming a track.
+  debug.__music = {
+    playing: () => music.info().running,
+    info: () => music.info(),
+    peak: () => music.peak(),
+    contextState: () => music.contextState(),
+    start: (stageId) => music.start(stageId),
+  };
   // The editor is presentation chrome; browser tests drive it through this seam (M23).
   debug.__editor = {
     isOpen: () => editor.isOpen(),

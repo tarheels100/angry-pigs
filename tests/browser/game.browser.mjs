@@ -396,34 +396,40 @@ test('destroyed blocks leave a debris heap that clears on restart', async () => 
 });
 
 test('the soundtrack ships off and turns on from options (M22)', async () => {
-  // Playtest items 1-2: the generated track is a placeholder sound design, so it stays off
+  // Playtest items 1-2: the stage recipe is a sound design still being tuned, so it stays off
   // until the player asks for it.
   await withPage(async (page) => {
     await open(page, await baseUrl());
     assert.equal(await page.evaluate(() => window.__options().music), false, 'music ships off');
-    assert.equal(await page.evaluate(() => window.__music.playing()), false, 'no track runs by default');
+    assert.equal(await page.evaluate(() => window.__music.playing()), false, 'no recipe runs by default');
 
     await page.keyboard.press('o');
     await page.waitForFunction(() => document.querySelector('.overlay')?.dataset.overlay === 'options');
     await page.click('[data-test="opt-music"]');
-    await page.waitForFunction(() => window.__music.playing(), null, { timeout: 2000 });
+    // The first scheduler tick names the section; before it the recipe is running but unnamed.
+    await page.waitForFunction(() => window.__music.playing() && window.__music.info().section !== '', null, { timeout: 2000 });
 
-    const first = await page.evaluate(() => window.__music.trackName());
-    assert.ok(first, 'a track starts once the option is on');
-    assert.match(first, /^[A-G] (minor|major|dorian|mixolydian) \d+( \(authored\))?$/, `key, scale and tempo: ${first}`);
+    const first = await page.evaluate(() => window.__music.info());
+    assert.equal(first.stage, 'stage-01', 'stage 01 performs its own recipe');
+    assert.equal(first.name, 'Grid Entry', `the recipe is named: ${first.name}`);
+    assert.equal(first.section, 'intro', 'a stage opens on its intro section');
     assert.ok(
-      await page.evaluate((name) => document.body.innerText.includes(name), first),
-      'the HUD names the track once it is on',
+      await page.evaluate((name) => document.body.innerText.includes(name), first.name),
+      'the HUD names the stage music once it is on',
     );
 
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'aiming', null, { timeout: 2000 });
 
-    // A different stage composes a different track.
+    // A different stage performs a different recipe.
     await page.keyboard.press('n');
-    await page.waitForFunction((prev) => window.__music.trackName() !== prev, first, { timeout: 4000 });
-    assert.ok(await page.evaluate((name) => document.body.innerText.includes(name), await page.evaluate(() => window.__music.trackName())),
-      'the HUD follows the stage change');
+    await page.waitForFunction((prev) => window.__music.info().stage !== prev, first.stage, { timeout: 4000 });
+    const next = await page.evaluate(() => window.__music.info());
+    assert.equal(next.stage, 'stage-02');
+    assert.ok(
+      await page.evaluate((name) => document.body.innerText.includes(name), next.name),
+      'the HUD follows the stage change',
+    );
 
     // Switching the option off stops the transport rather than leaving it running.
     await page.keyboard.press('o');
@@ -798,22 +804,39 @@ test('the artifact boots and plays with every network request blocked (D6)', asy
   });
 });
 
-test('enabling music plays a track, and the track changes with the stage (M22)', async () => {
+test('the stage soundtrack makes sound, keeps moving, and follows the round (M25)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
     await page.waitForFunction(() => window.__steps() > 0, null, { timeout: 10_000 });
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'aiming', null, { timeout: 4000 });
 
-    assert.equal(await page.evaluate(() => window.__options().music), false, 'music ships off');
+    // The key press is the gesture that unlocks audio, so music starts from it (docs/adr.md D40).
     await page.keyboard.press('m');
     await page.waitForFunction(() => window.__music?.playing() === true, null, { timeout: 4000 });
-    const first = await page.evaluate(() => window.__music.trackName());
-    assert.ok(first, 'a track is named');
-    assert.match(first, /^[A-G] (minor|major|dorian|mixolydian) \d+( \(authored\))?/, `key, scale and tempo: ${first}`);
+    assert.equal(await page.evaluate(() => window.__music.contextState()), 'running', 'the audio context is running');
+    assert.equal(await page.evaluate(() => window.__music.info().error ?? null), null, 'the start produced sound');
 
-    await page.keyboard.press('n');
-    await page.waitForFunction((prev) => window.__music.trackName() !== prev, first, { timeout: 4000 });
+    // Signal really reaches the engine's own output bus: not just a flag that a track was chosen.
+    // The intro is sparse (pads and pings), so the meter needs a few seconds of it.
+    await page.waitForFunction(() => window.__music.peak() > 0.001, null, { timeout: 9000 });
+    assert.ok(await page.evaluate(() => window.__music.peak()) > 0.001, 'the music bus is audible');
+
+    // The section graph advances, so the track is not one fixed loop replaying itself.
+    const bar = await page.evaluate(() => window.__music.info().bar);
+    await page.waitForFunction((b) => window.__music.info().bar > b, bar, { timeout: 9000 });
+
+    // Gameplay drives intensity: aiming is calm, a shot lifts it (docs/music-interface.md).
+    const calm = await page.evaluate(() => window.__music.info().intensity);
+    await waitShootable(page);
+    await fireShot(page, 60, -15);
+    await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
+    await page.waitForFunction((v) => window.__music.info().intensity > v, calm, { timeout: 3000 });
+    assert.ok(await page.evaluate(() => window.__music.info().intensity) > calm, 'a shot raises intensity');
+
+    // Impacts fire the stinger; it must never throw while the round keeps stepping.
+    await page.waitForFunction(() => window.__steps() > 0, null, { timeout: 4000 });
+    assert.ok(await page.evaluate(() => window.__music.playing()), 'music survives impacts');
 
     await page.keyboard.press('m');
     await page.waitForFunction(() => window.__music.playing() === false, null, { timeout: 4000 });
@@ -969,21 +992,36 @@ test('the editor groups its controls, drags a piece, and turns it (M24)', async 
   });
 });
 
-test('a hand-authored track plays on its stage (M23)', async () => {
+test('a stage picked from the title screen performs its own recipe (M25)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
     await page.keyboard.press('m');
-    await page.waitForFunction(() => window.__music.playing(), null, { timeout: 4000 });
-    const spec = await page.evaluate(() => window.__music.spec());
-    assert.ok(spec, 'a track spec is exposed while playing');
-    assert.equal(spec.levelId, 'stage-01');
-    assert.match(spec.name, /\(authored\)$/, 'stage 01 plays the authored track');
-    assert.ok(spec.melody.length === spec.bars * 8, 'the authored melody keeps its eighth-note slots');
-    // A stage with no authored track falls back to the generator.
-    await page.keyboard.press('n');
-    await page.waitForFunction((prev) => window.__music.spec()?.levelId !== prev, 'stage-01', { timeout: 4000 });
-    const next = await page.evaluate(() => window.__music.spec());
-    assert.doesNotMatch(next.name, /\(authored\)$/, 'stage 02 falls back to the generated track');
+    await page.waitForFunction(() => window.__music.playing() && window.__music.info().section !== '', null, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__music.info().stage), 'stage-01');
+
+    // Digits pick a stage from the title screen; music follows the pick with that stage's recipe.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.overlay')?.dataset.overlay === 'title', null, { timeout: 2000 });
+    await page.keyboard.press('5');
+    await page.waitForFunction(
+      () => window.__music.info().stage === 'stage-05' && window.__music.info().section !== '',
+      null,
+      { timeout: 4000 },
+    );
+    const info = await page.evaluate(() => window.__music.info());
+    assert.equal(info.name, 'Overclock', `stage 05 has its own recipe name: ${info.name}`);
+    assert.equal(info.bpm, 136, 'the tempo comes from the stage recipe');
+    assert.equal(info.section, 'intro');
+
+    // An unknown stage id (a level the editor exports under a new name) falls back to stage-01.
+    const fallback = await page.evaluate(async () => {
+      const seam = window.__music;
+      await seam.start('custom-level');
+      return seam.info();
+    });
+    assert.equal(fallback.stage, 'stage-01', 'an invented stage performs the stage-01 recipe');
+
     await page.keyboard.press('m');
+    await page.waitForFunction(() => window.__music.playing() === false, null, { timeout: 4000 });
   });
 });

@@ -19,14 +19,17 @@ Todo list and other notes to map out work still needed to be done.
 | :---: | :---: | --- |
 | ☐ | ☑[^audio-1] | Current **music systems** looks to use only vanilla Web Audio without any helper library.  The result is very poor music composition.  The agent should try using Tone.js + Tonal libraries together to form a more competent music system. |
 
-[^audio-1]: Implemented in commit `426190b` (milestone M22, docs/adr.md D40). Pitch grammar is
-    `src/audio/composition.ts` (Tonal: scale, four-chord progression, chord-tone melody, seeded
-    from the stage name); playback is `src/audio/playback.ts` (Tone.js synths on Tone's
-    transport, lead + bass + hat, loop length from the composition). Wired in `src/main.ts`
-    (`announceTrack` on stage load/restart, HUD track label). Tests: `tests/audio.test.ts`
-    (deterministic composition, six distinct tracks, real pitches, silence before unlock) and
-    `tests/browser/game.browser.mjs` (track named in HUD, track changes per stage, music off
-    stops the transport). Music still defaults to off (docs/adr.md D32).
+[^audio-1]: Implemented in commit `426190b` (milestone M22, docs/adr.md D40) and rebuilt in M25
+    (docs/adr.md D45). Pitch grammar and arrangement are **recipes** in `src/audio/tronStages.ts`
+    (Tonal scales, two chord progressions, bass-pattern and arp-shape pools, a graph of sections);
+    the performance is `src/audio/tronEngine.ts` (Tone.js: kick, clap, hats, filtered bass plus sub,
+    polyphonic arp through a lowpass/chorus/echo, pads, a lead motif, pings, noise risers, crashes,
+    a sidechain duck, and its own output bus with compressor and limiter). Wired in `src/main.ts`
+    (a recipe per stage, HUD `recipe · section`, `m` toggle, intensity from the round's phase, an
+    impact stinger). Tests: `tests/audio.test.ts` (every shipped recipe validates, a bad one names
+    the field, silence without a gesture) and `tests/browser/game.browser.mjs` (the music bus makes
+    signal, the section walk advances, intensity follows a shot, the recipe follows the stage, `m`
+    stops it). Music still defaults to off (docs/adr.md D32).
 
 ## Visuals
 

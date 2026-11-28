@@ -46,14 +46,15 @@ file together.
 | `LOAD_DEPTH` / `RECOIL_DECAY` | 0.2 / 0.05 per step | cannon display extra | The waiting pig is drawn half-way down the barrel against the pull; the muzzle flash decays (D28). Presentation only. |
 | trail `maxAge` / `maxPoints` / `minSpeed` | 24 steps / 40 points / speed 2 | motion trail (M15) | Ages out by step, so a trail never lingers after the pig lands; resting pigs leave no trail. |
 | debris `gravity` / `fadeSteps` / `maxFragments` | 0.35 / 90 steps / 120 | fragment fall, fade window, cap (M16) | A heap fades within ~1.5 s; the cap bounds a big collapse. |
-| music tempo range | 92–125 bpm, picked by level hash | generated soundtrack (M17) | Every stage gets its own pace; the range keeps it calm enough to sit under impact blips. |
-| music note gains | 0.08 downbeat, 0.045–0.075 arp | relative loudness (M17) | Quiet enough that an impact or destruction still reads as an event. |
+| music tempo range | 92–125 bpm, picked by level hash | generated soundtrack (M17) | Superseded by M25: each stage recipe states its own bpm (98–124). |
+| music note gains | 0.08 downbeat, 0.045–0.075 arp | relative loudness (M17) | Superseded by M25: per-layer `MIX` volumes and section `layers` (docs/music-interface.md). |
 | debris `PILE_DAMPING` / `REST_SPEED` / `rollDamping` | 0.45 / speed 1 / 0.92 | landing friction and rest threshold (M16) | Debris stops fast rather than rolling across the stage. |
 | particle life | 0.24–0.59 s, gravity 1400/s², cap 220 | `src/fx/particles.ts` | Debris reads as a burst and clears before the next shot. Deterministic seed, so a burst draws identically in two runs. |
 | sfx envelopes | 0.08–0.4 s blips, gain 0.12–0.26 | `src/audio/sfx.ts` | Procedural oscillators, no assets (the artifact stays one file). Impact loudness scales with energy, capped at 1. |
 | `DEBUG` overlay | F2 toggles bounds, ids, fps/steps | renderer | Dev diagnostics drawn in screen space after the camera transform (docs/checklist.md §1). |
 
 ## Stage sweeps (scratch/sweep-probe.ts, greedy-probe.ts)
+
 
 Single-shot sweep, pull 20…`maxPull` step 5, angle −40°…+40° step 2.5° (495
 combinations per stage). Re-measured after M20 (six stages; stage 04 has a two-storey
@@ -202,8 +203,8 @@ headless tests, 27 browser tests, `npm run check` green, determinism 144/0 misma
 | `powerScale` | 0.3 | level `cannon` | 0.22 could not reach the third zone at 2200 wide; measured landing distances below |
 | `SETTLE_WARMUP_STEPS` | 200 | `src/game/game.ts` | taller stages (up to 6 courses) needed more than 90 steps to arrive at rest (docs/physics.md gotcha 14) |
 | bird shapes | runner / worker / broody | themes | silhouette proportions, see `BIRD_SHAPES` in each theme; presentation only (D39) |
-| soundtrack | 92–125 bpm, 4 chords, 4 bars | `src/audio/composition.ts` | seeded from the stage name; melody uses the bar's chord tones (D40) |
-| voice volumes | lead −16 dB, bass −22 dB | `src/audio/playback.ts` | sits under the impact blips |
+| soundtrack | 92–125 bpm, 4 chords, 4 bars | `src/audio/composition.ts` | Superseded by M25 (D45): the file is deleted; stages are recipes in `src/audio/tronStages.ts`. |
+| voice volumes | lead −16 dB, bass −22 dB | `src/audio/playback.ts` | Superseded by M25: the engine's own `MIX` block, listed below. |
 | artifact size | ~450 KB minified | `dist/index.html` | Tone bundled; still one self-contained file |
 
 Measured landing distance at full pull (`scratch/landing-report.ts`, gravity 1, `frictionAir`
@@ -288,3 +289,20 @@ shove moved the arcs, so `tests/levels.test.ts` and the browser `PLANS` mirror t
 Baseline before M23 was 2, 2, 2, 3, 3, 3 pigs; stage-02 costs one more pig now that its shelter
 survives the first blast, and stage-04 costs one fewer because glass gives way. No stage became
 unwinnable.
+
+## M25 — stage-recipe engine (docs/adr.md D45)
+
+| constant | value | where | reason / measurement |
+| --- | --- | --- | --- |
+| recipe tempo | 112–136 bpm, written per recipe | `src/audio/tronStages.ts` | each stage names its own pace instead of a hash-derived range (stage-01 112 … stage-05 136) |
+| 16th grid | `60 / bpm / 4` s per slot | `src/audio/tronEngine.ts` | one slot per 16th is what makes patterns addressable; at 112 bpm a bar is 2.14 s |
+| engine output | −8 dB own `Tone.Volume`, then compressor + limiter | `MIX` in `tronEngine.ts` | the destination stays at −14 dB for game blips (D32); the engine owns its own bus |
+| voice volumes | kick −4, clap −12, hats −24/−26, crash −20, bass −8, sub −13, arp −17, pad −23, lead −16, ping −20 dB | `MIX` | drums forward of the harmony; the pad sits under everything |
+| intensity map | ready .25, aiming .35, flight .7, settling .85, won 1, lost .2, no-ammo .45 | `INTENSITY` in `src/main.ts` | gameplay reads as energy without the engine knowing the game (D18) |
+| stinger gain | `0.16 + 0.18 × clamp(energy/300, 0, 1)` | `hit()` in `tronEngine.ts` | quantised to the next 16th and pitched to the current chord, so an impact lands inside the music |
+| measured music-bus peak | ~0.007 in an intro section; browser asserts > 0.001 | `scratch` probe + `tests/browser/game.browser.mjs` | proves signal reaches the engine's own bus, not just that a flag is set |
+| arp shape lengths | 9–16 steps against a 16-step bar | `ARP_SHAPES` | an 8-step shape realigns every bar; these drift out of phase |
+
+The M21 rows above for `composition.ts` and `playback.ts` are kept as history; those modules are
+deleted (D45).
+

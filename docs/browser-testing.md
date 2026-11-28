@@ -40,7 +40,8 @@ than a test-only rewrite. `src/main.ts` publishes read-only objects:
 (`zoom`, `world`, `worldToScreen`/`screenToWorld` for pixel sampling — closures over the
 *live* camera, because `refit()` re-creates it on resize), `window.__viewport()` (the CSS box
 size, so layout is assertable), `window.__trail`, `window.__debris`,
-`window.__music` (the generated track's flavour and emitted notes),
+`window.__music` (the stage engine: `playing()`, `info()` — running stage, recipe name, section,
+bar, intensity — `peak()` for the level on its output bus, `contextState()`, and `start(stageId)`),
 `window.__explosions` (blast count since load), `window.__steps()` (`loop.stepsTaken()`),
 and `window.__options()` (the persisted
 settings, so a reload can be asserted). Nothing in the game reads them.

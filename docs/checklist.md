@@ -319,3 +319,25 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
 - [x] Gates: `npm run check` green (191 headless tests), `npm run check:determinism` 144 combos,
       0 mismatches. Browser editor test green; three music tests are broken by an uncommitted
       authored-track rewrite outside M24 (docs/pushes/M24-free-placement-and-editor-ui.md).
+
+## 10. Stage-recipe music engine (M25, D45)
+
+- [x] Engine adapted: `src/audio/tronEngine.ts` is a factory (`createMusicEngine`) rather than a
+      module singleton, binds the AudioContext the pointer gesture unlocked (D40), and mixes into
+      its own output gain plus compressor and limiter — `Tone.getDestination().volume` is never
+      written, so sound effects keep their levels (D32). The two-voice player is deleted:
+      `composition.ts`, `tracks.ts`, `trackLibrary.ts`, `playback.ts` (D45 closes §7 and §8's
+      authored-track item).
+- [x] Six stage recipes in `src/audio/tronStages.ts`, every one validated by `validateStage`: graph
+      reaches a drive from `start`, degrees inside 1..7, layer levels 0..1, `bars >= 2`, successors
+      exist, pattern/arp pool indices in range. Headless test asserts a bad recipe names the field.
+- [x] Gameplay drives it through the bus (D18): intensity from `phaseChanged` (ready .25, aiming
+      .35, flight .7, settling .85, won 1), the quantised stinger on `impact` and on a blast, and a
+      recipe per stage with `stage-01` performed for a stage the editor invented.
+- [x] Browser: turning music on produces real signal on the music bus (`peak() > 0.001`), the
+      section walk advances, a shot lifts intensity, picking stage 5 switches the recipe, `m`
+      stops it, and `info().error` stays null.
+- [x] Gates: `npm run check` green (191 headless tests), `npm run check:determinism` 144 combos /
+      0 mismatches, `npm run test:browser` 33/33 (run twice).
+- [ ] Listening judgement for the six recipes still needs a human ear; headless Chromium has no
+      audio output.

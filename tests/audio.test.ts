@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { composeTrack, hashLevel, loopLengthMs, notesFor, type TrackSpec } from '../src/audio/composition.ts';
-import { createMusicPlayer } from '../src/audio/playback.ts';
-import { authoredTracks, clearTracks, isAuthored, registerTrack, trackFor, unregisterTrack, validateTrack } from '../src/audio/tracks.ts';
-import { AUTHORED_TRACKS, installAuthoredTracks } from '../src/audio/trackLibrary.ts';
+import { ARP_SHAPES, BASS_PATTERNS, createMusicEngine, scaleSemitones } from '../src/audio/tronEngine.ts';
+import { STAGES, validateStage } from '../src/audio/tronStages.ts';
 import { createSfx, type AudioContextLike, type GainNodeLike, type OscillatorNodeLike } from '../src/audio/sfx.ts';
 import { createEventBus } from '../src/core/eventBus.ts';
-import { Midi } from 'tonal';
+import { LEVELS } from '../src/levels/index.ts';
 
 /** Minimal WebAudio stand-in, so the presentation wiring is testable in plain node. */
 interface FakeOsc extends OscillatorNodeLike {
@@ -61,53 +59,134 @@ function fakeWebAudio(state: AudioContextLike['state'] = 'running'): {
   return { context, oscillators, gains };
 }
 
-test('a stage composes the same track every time it is asked for', () => {
-  const spec = composeTrack('stage-01');
-  assert.deepEqual(spec, composeTrack('stage-01'));
-  assert.deepEqual(notesFor(spec), notesFor(spec));
-  assert.ok(spec.bpm >= 92 && spec.bpm <= 126, 'tempo stays in the configured band');
-  assert.ok(spec.chords.length === 4, 'the progression is four chords');
-  assert.ok(spec.melody.length > 0, 'the melody has notes');
-  assert.ok(spec.bass.length === spec.bars, 'one bass note per bar');
-});
+// ── the stage recipes (M25, docs/music-interface.md) ──
 
-test('different stages compose different tracks', () => {
-  const names = ['stage-01', 'stage-02', 'stage-03', 'stage-04', 'stage-05', 'stage-06'].map((id) => composeTrack(id).name);
-  assert.equal(new Set(names).size, names.length, `six stages should sound different: ${names.join(' | ')}`);
-  // The seed comes from the stage name, so it is stable and cheap.
-  assert.equal(hashLevel('stage-01'), hashLevel('stage-01'));
-  assert.notEqual(hashLevel('stage-01'), hashLevel('stage-02'));
-});
-
-test('composed notes are real pitches inside the loop', () => {
-  const spec = composeTrack('stage-04');
-  const notes = notesFor(spec);
-  assert.ok(notes.length > 0);
-  const loop = loopLengthMs(spec);
-  for (const note of notes) {
-    assert.ok(Midi.toMidi(note.name) !== null, `${note.name} is a pitch tone can play`);
-    assert.ok(note.durationMs > 0);
-    assert.ok(note.timeMs >= 0 && note.timeMs < loop, 'notes fall inside the looping bar');
+test('every shipped stage has a recipe that validates', () => {
+  const shipped = LEVELS.map((def) => def.name);
+  assert.equal(shipped.length, Object.keys(STAGES).length, 'one recipe per shipped stage');
+  for (const name of shipped) {
+    const def = STAGES[name];
+    assert.ok(def, `${name} has no stage recipe`);
+    assert.deepEqual(validateStage(def), [], `${name} must be performable`);
+    assert.equal(def.id, name, 'the recipe is keyed to its stage');
   }
-  // The bass sits below the lead, so the two voices read as a tune rather than one blur.
-  const bass = notes.filter((n) => n.voice === 'bass');
-  const lead = notes.filter((n) => n.voice === 'lead');
-  assert.ok(bass.length > 0 && lead.length > 0);
-  assert.ok(Math.max(...bass.map((n) => Midi.toMidi(n.name)!)) < Math.min(...lead.map((n) => Midi.toMidi(n.name)!)));
 });
 
-test('music stays silent until audio is unlocked and running (M22)', () => {
-  // No context at all: a browser has not seen a gesture yet.
-  const silent = createMusicPlayer({ getContext: () => null });
-  silent.start('stage-01');
-  assert.equal(silent.playing(), false);
-  assert.equal(silent.trackName(), null);
+test('stage recipes are distinguishable, and get darker as the stages go', () => {
+  const ids = Object.keys(STAGES);
+  const names = ids.map((id) => STAGES[id]!.name);
+  assert.equal(new Set(names).size, names.length, `stage names differ: ${names.join(' | ')}`);
+  const seeds = ids.map((id) => STAGES[id]!.seed);
+  assert.equal(new Set(seeds).size, seeds.length, 'each stage has its own seed');
+  // Keys and tempos vary, so consecutive stages do not feel like the same track.
+  const keys = ids.map((id) => `${STAGES[id]!.root} ${STAGES[id]!.mode}`);
+  assert.equal(new Set(keys).size, keys.length, 'each stage sits in its own key and mode');
+  const tempos = ids.map((id) => STAGES[id]!.bpm);
+  assert.ok(new Set(tempos).size > 3, 'tempos vary');
+  // The last stage is the finale: it opens with a longer intro than the first stage does.
+  assert.ok(STAGES['stage-06']!.sections.intro!.bars > STAGES['stage-01']!.sections.intro!.bars);
+});
+
+test('every stage key resolves to a seven-note scale the engine can voice', () => {
+  for (const def of Object.values(STAGES)) {
+    const semis = scaleSemitones(def.root, def.mode);
+    assert.equal(semis.length, 7, `${def.root} ${def.mode} is a heptatonic scale`);
+    assert.equal(semis[0], 0, 'the scale starts on the root');
+    assert.ok(semis.every((s) => Number.isInteger(s) && s >= 0 && s < 12));
+    for (const prog of [def.progs.A, def.progs.B]) {
+      for (const degree of prog) {
+        // Chord tones are stacked thirds in the mode, so degree + 6 must still voice.
+        assert.ok(Number.isInteger(scaleSemitones(def.root, def.mode)[(degree - 1) % 7]));
+      }
+    }
+  }
+});
+
+test('the section graph is reachable and never dead-ends', () => {
+  for (const def of Object.values(STAGES)) {
+    const reachable = new Set<string>();
+    const queue = [def.start];
+    while (queue.length) {
+      const name = queue.shift()!;
+      if (reachable.has(name) || !def.sections[name]) continue;
+      reachable.add(name);
+      queue.push(...def.sections[name]!.next.map(([n]) => n));
+    }
+    assert.ok(reachable.size >= 3, `${def.id}: an intro, a build, and a drive are reachable`);
+    assert.ok(reachable.has('drive'), `${def.id}: the graph reaches a drive`);
+    // Every section names successors that exist, so the walk cannot stall or fall off the graph.
+    for (const [name, sec] of Object.entries(def.sections)) {
+      assert.ok(sec.next.length > 0, `${def.id}.${name} has successors`);
+    }
+  }
+});
+
+test('the pattern pools keep the arrangement from looping exactly', () => {
+  // Bass patterns are one bar of 16 steps; the engine indexes them per 16th.
+  for (const pattern of BASS_PATTERNS) assert.equal(pattern.length, 16);
+  // Arp shapes are 9..15 steps against a 16-step bar, so the shape drifts out of phase instead
+  // of repeating every bar. A shape that divided 16 would land back on the beat forever.
+  for (const shape of ARP_SHAPES) {
+    assert.ok(shape.length >= 9 && shape.length <= 15, `arp shape is ${shape.length} steps`);
+    assert.ok(16 % shape.length !== 0, 'the shape does not realign with the bar');
+  }
+  // Rests exist in the pool, so an arrangement breathes instead of firing on every 16th.
+  assert.ok(ARP_SHAPES.filter((shape) => shape.some((step) => step < 0)).length >= 2, 'some shapes have rests');
+});
+
+test('validateStage rejects a recipe the engine could not perform', () => {
+  const good = STAGES['stage-01']!;
+  assert.ok(validateStage({ ...good, bpm: 300 }).some((e) => /bpm/.test(e)));
+  assert.ok(validateStage({ ...good, root: 'X', mode: 'aeolian' }).some((e) => /unknown scale/.test(e)));
+  assert.ok(validateStage({ ...good, start: 'nowhere' }).some((e) => /start section/.test(e)));
+  assert.ok(
+    validateStage({ ...good, sections: { ...good.sections, drive: { ...good.sections.drive!, next: [['ghost', 1]] } } })
+      .some((e) => /successor "ghost"/.test(e)),
+  );
+  assert.ok(
+    validateStage({ ...good, sections: { ...good.sections, drive: { ...good.sections.drive!, layers: { kick: 2 } } } })
+      .some((e) => /layer kick/.test(e)),
+  );
+  assert.ok(validateStage({ ...good, progs: { A: [1, 8, 3, 7], B: [1, 4, 6, 5] } }).some((e) => /degree 8/.test(e)));
+});
+
+// ── engine lifecycle in a headless environment ──
+
+test('the engine stays silent until audio is unlocked and running (M25)', async () => {
+  // No context at all: a browser has not seen a gesture yet. Plain node has no audio context
+  // either, so start() resolves without claiming a track.
+  const silent = createMusicEngine({ getContext: () => null });
+  await silent.start('stage-01');
+  assert.equal(silent.info().running, false);
+  assert.equal(silent.info().stage, null);
+  assert.equal(silent.peak(), 0, 'nothing is scheduled');
+  assert.equal(silent.contextState(), 'none', 'headless reports no context instead of throwing');
 
   // A suspended context is still not allowed to make sound.
-  const suspended = createMusicPlayer({ getContext: () => fakeWebAudio('suspended').context });
-  suspended.start('stage-01');
-  assert.equal(suspended.playing(), false);
+  const suspended = createMusicEngine({ getContext: () => fakeWebAudio('suspended').context });
+  await suspended.start('stage-01');
+  assert.equal(suspended.info().running, false);
+
+  // Gameplay hooks are safe before anything is playing: the game fires impacts at any time.
+  silent.setIntensity(1);
+  silent.hit(1);
+  await silent.stop();
+  assert.equal(silent.info().running, false);
 });
+
+test('the engine reads intensity and info without a stage', () => {
+  const engine = createMusicEngine({ getContext: () => null });
+  const before = engine.info();
+  assert.equal(before.running, false);
+  assert.equal(before.section, '');
+  assert.equal(before.intensity, 0.5, 'a neutral intensity is the default');
+  engine.setIntensity(2); // clamped, never throws
+  assert.equal(engine.info().intensity, 1);
+  engine.setIntensity(-1);
+  assert.equal(engine.info().intensity, 0);
+});
+
+// ── sound effects ──
 
 test('sfx plays a blip for impact events', () => {
   const bus = createEventBus();
@@ -155,79 +234,4 @@ test('sfx without a context never throws', () => {
   sfx.attach(bus);
   bus.emit('impact', { aId: 'pig-1', bId: 'block-1', point: { x: 0, y: 0 }, energy: 1200 });
   bus.emit('destroyed', { id: 'block-1', cause: 'impact' });
-});
-
-/** A minimal authored spec, the shape a composer writes by hand (docs/music-interface.md). */
-function authored(): TrackSpec {
-  return {
-    levelId: 'stage-03',
-    name: 'E minor 100 (authored)',
-    seed: 0,
-    bpm: 100,
-    root: 'E',
-    scaleType: 'minor',
-    chords: ['E minor', 'G major', 'A minor', 'E minor'],
-    melody: [1, 0, 3, 0, 5, 0, 3, 2, 4, 0, 6, 0, 5, 0, 3, 0, 1, 0, 3, 0, 7, 0, 5, 3, 6, 0, 5, 0, 3, 0, 2, 0],
-    bass: [1, 3, 5, 1],
-    bars: 4,
-    leadGain: 0.5,
-    bassGain: 0.3,
-  };
-}
-
-test('an authored track replaces the generated one for its stage', () => {
-  clearTracks();
-  registerTrack(authored());
-  assert.ok(isAuthored('stage-03'));
-  assert.deepEqual(authoredTracks(), ['stage-03']);
-  assert.equal(trackFor('stage-03').name, 'E minor 100 (authored)');
-  // A stage with no authored track still gets a generated one.
-  assert.equal(trackFor('stage-04').name, composeTrack('stage-04').name);
-  unregisterTrack('stage-03');
-  assert.equal(isAuthored('stage-03'), false);
-  clearTracks();
-});
-
-test('rests keep their slots, so the rhythm reads', () => {
-  const spec = authored();
-  const lead = notesFor(spec).filter((n) => n.voice === 'lead');
-  // 32 slots, 8 of them rests: notes land on their own slot times, not packed together.
-  assert.equal(spec.melody.length, 32);
-  assert.equal(lead.length, spec.melody.filter((degree) => degree !== 0).length);
-  assert.equal(lead[0]!.timeMs, 0);
-  const eighth = 60_000 / spec.bpm / 2;
-  assert.equal(lead[1]!.timeMs, 2 * eighth, 'the rest at slot 1 leaves a gap');
-  assert.ok(notesFor(spec).every((n) => n.timeMs < loopLengthMs(spec)));
-});
-
-test('a bad authored track is rejected at the seam, naming the field', () => {
-  clearTracks();
-  assert.throws(() => registerTrack({ ...authored(), bpm: 300 }), /track "bpm"/);
-  assert.throws(() => registerTrack({ ...authored(), scaleType: 'lydian' }), /track "scaleType"/);
-  assert.throws(() => registerTrack({ ...authored(), melody: [1, 2, 3] }), /track "melody"/);
-  assert.throws(() => registerTrack({ ...authored(), melody: Array(32).fill(30) }), /track "melody\[0\]"/);
-  assert.throws(() => registerTrack({ ...authored(), bass: [1, 2] }), /track "bass"/);
-  assert.throws(() => registerTrack({ ...authored(), chords: ['Eleven blues'] }), /track "chords"/);
-  assert.throws(() => registerTrack({ ...authored(), leadGain: 2 }), /track "leadGain"/);
-  assert.throws(() => registerTrack({ ...authored(), root: 'X' }), /track "root"/);
-  assert.deepEqual(authoredTracks(), [], 'a rejected track is not registered');
-  clearTracks();
-});
-
-test('the shipped library validates and wins over the generator', () => {
-  clearTracks();
-  installAuthoredTracks();
-  assert.ok(AUTHORED_TRACKS.length > 0);
-  for (const track of AUTHORED_TRACKS) {
-    assert.doesNotThrow(() => validateTrack(track), `${track.name} must be playable`);
-    assert.equal(trackFor(track.levelId).name, track.name, 'the authored track is what the stage plays');
-    assert.equal(isAuthored(track.levelId), true);
-  }
-  // Headless has no Tone context, so the transport stays silent — the browser test is where
-  // scheduling is proven. The seam itself is data, and the data is the authored track.
-  const music = createMusicPlayer({ getContext: () => null });
-  music.start(AUTHORED_TRACKS[0]!.levelId);
-  assert.equal(music.playing(), false, 'no gesture means no sound');
-  assert.equal(music.spec(), null, 'nothing is composed before a context exists');
-  clearTracks();
 });

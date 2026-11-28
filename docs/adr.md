@@ -587,3 +587,40 @@ hand. M24 makes a piece's position free by giving every piece in `src/levels/dra
 
 Consequence: stacking, floating structures, and tilted shelters are editable in the panel
 (`docs/level-editor.md`), and the exported JSON is the same contract a shipped level file holds.
+
+## D45 — the soundtrack is a stage recipe performed by an engine
+
+**Date:** M25 · **Status:** accepted (supersedes D40's two-voice player and D42's authored-track registry)
+
+D40/D42 gave a stage a `TrackSpec`: two voices, one fixed four-bar loop, one progression. The
+composing agent reported that interface as too restrictive for a track that has to run through a
+whole stage — it could not get drums, pads, polyphony, echo, or any arrangement beyond repeating
+the same loop. M25 replaces the data shape with a **recipe** and adds an engine that performs it.
+
+- A recipe (`StageDef`, `src/audio/tronStages.ts`) is a key, two chord progressions, a bass-pattern
+  and arp-shape pool, and a **graph of sections** with weighted successors. The engine walks the
+  graph on Tone's transport with a seeded PRNG (`mulberry32`), so a stage is reproducible bar for
+  bar yet never replays one fixed loop. Patterns are 9–16 steps against a 16-step bar, so they
+  drift out of phase rather than realigning every bar.
+- Authoring stays data. `src/audio/tronStages.ts` is the file a composer writes; `validateStage`
+  returns problems by field name and the headless tests run it over every shipped recipe.
+  `docs/music-interface.md` is the complete contract.
+- **Replace, not extend.** `composition.ts`, `tracks.ts`, `trackLibrary.ts`, and `playback.ts` are
+  deleted. Keeping a looping `Part` *and* a section walk would mean two clocks, two mix contracts,
+  and two HUD labels for one soundtrack; the authored specs become recipes that perform themselves.
+- D40's gesture contract is kept: music is silent until the audio context is running, and the
+  engine binds the context the pointer gesture already unlocked (`MusicEngineOptions.getContext`),
+  so one gesture covers sound effects and music. It never writes `Tone.getDestination().volume`
+  (D32): the engine owns its own output gain, compressor, and limiter, so game blips keep their
+  levels.
+- Gameplay reaches the engine through the event bus only (D18): `setIntensity` follows
+  `phaseChanged`, and `hit()` fires a quantised stinger on `impact` and on an explosion. The
+  presentation never reads game state.
+- A stage id with no recipe performs `stage-01`'s, so an editor-exported stage still gets music.
+- `start()` is async and fire-and-forget from the game; a failure is recorded in `info().error`
+  rather than thrown, and a headless run with no audio context is a silent no-op.
+
+Consequence: the HUD line reads `recipe · section`, the browser seam exposes `playing()`, `info()`,
+`peak()`, `contextState()`, and `start()`, and browser tests assert *signal* (output peak) and
+*movement* (the section walk advancing) instead of a track name. Listening judgement still needs a
+human ear (docs/checklist.md §7).
