@@ -71,7 +71,7 @@
       position: absolute;
       left: 12px;
       top: 12px;
-      width: 320px;
+      width: 360px;
       max-height: calc(100% - 24px);
       overflow: auto;
       display: none;
@@ -86,6 +86,21 @@
     .editor-title { color: #6ef3ff; letter-spacing: 0.15em; }
     .editor-palette, .editor-actions, .editor-row { display: flex; flex-wrap: wrap; gap: 4px; }
     .editor-pieces { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
+    /* M24: the panel is grouped into labelled sections, each with a hint line, and every
+       control carries a hover tooltip through its `title` attribute. */
+    .editor-section {
+      border: 1px solid rgba(110, 243, 255, 0.22);
+      border-radius: 5px;
+      padding: 6px 8px;
+    }
+    .editor-section-title {
+      color: #6ef3ff;
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .editor-section-hint, .editor-group-title { color: #8fb6c8; font-size: 11px; margin: 2px 0 4px; }
+    .editor-group-title { letter-spacing: 0.08em; }
     .editor-panel button {
       color: #cfe9f5;
       background: none;

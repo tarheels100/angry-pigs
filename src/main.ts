@@ -301,7 +301,7 @@ if (!canvas || !hudEl || !appEl) {
 
   hud.onEdit(() => {
     editor.open();
-    hud.message('level editor — pick a piece, click the stage');
+    hud.message('level editor — pick a piece, press the stage; hold and move to drag a piece');
   });
 
   const pointer = createPointerSource(canvas);
@@ -316,14 +316,27 @@ if (!canvas || !hudEl || !appEl) {
     game.beginAim();
   });
   pointer.onMove((p) => {
-    if (editor.isOpen()) return;
+    if (editor.isOpen()) {
+      // A held press moves the selected piece; the drag commits on release (M24).
+      editor.pointerMove(camera.screenToWorld(p));
+      return;
+    }
     game.dragAim(camera.screenToWorld(p));
   });
   pointer.onUp(() => {
-    if (editor.isOpen()) return;
+    if (editor.isOpen()) {
+      editor.pointerUp();
+      return;
+    }
     game.releaseAim();
   });
-  pointer.onCancel(() => game.cancelAim());
+  pointer.onCancel(() => {
+    if (editor.isOpen()) {
+      editor.pointerUp();
+      return;
+    }
+    game.cancelAim();
+  });
 
   hud.onRestart(() => {
     game.restart();

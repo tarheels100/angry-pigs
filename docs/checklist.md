@@ -303,3 +303,19 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
       `validateLevel` accepts, including an authored bird. Docs: `docs/level-editor.md`.
 - [ ] Listening judgement for the authored track still needs a human ear; headless Chromium has no
       audio output.
+
+## 9. Free placement, drag, rotate, organized editor (M24, D44)
+
+- [x] Anchor model: every piece carries `y` (centre for block/ball/prop/static, base line for a
+      structure, perch for a bird). Expansion lifts by `anchor.y - GROUND_TOP` and rotates about the
+      anchor, so `src/levels/pieces.ts` is unchanged and an omitted anchor is the ground.
+- [x] Drag: a press grabs a piece, holding and moving drags it (clamped to the stage bounds),
+      release settles; one undo entry per gesture; previews throttled at 60 ms. Headless
+      (`tests/editor.test.ts`) and browser (real mouse events) both check the new height.
+- [x] Resize and rotate: per-kind steppers including height, and `rotate` for turnable kinds; `,`
+      and `.` turn 15°; the exported objects carry `angle`. Statics and scenery cannot rotate.
+- [x] Panel grouped into labelled sections with a hint line each, and a hover tooltip on every
+      control; the HUD's edit button carries one too.
+- [x] Gates: `npm run check` green (191 headless tests), `npm run check:determinism` 144 combos,
+      0 mismatches. Browser editor test green; three music tests are broken by an uncommitted
+      authored-track rewrite outside M24 (docs/pushes/M24-free-placement-and-editor-ui.md).

@@ -909,6 +909,66 @@ test('the level editor places pieces and exports a level (M23)', async () => {
   });
 });
 
+test('the editor groups its controls, drags a piece, and turns it (M24)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    // The panel is grouped into labelled sections, and the controls carry tooltips.
+    const chrome = await page.evaluate(() => ({
+      sections: document.querySelectorAll('.editor-section').length,
+      headings: [...document.querySelectorAll('.editor-section-title')].map((el) => el.textContent),
+      tooltip: document.querySelector('.editor-panel button')?.title ?? '',
+    }));
+    assert.ok(chrome.sections >= 4, `sections group the panel: ${chrome.sections}`);
+    assert.ok(chrome.headings.some((h) => /place a piece/i.test(h)), 'the palette is labelled');
+    assert.ok(chrome.tooltip.length > 10, 'a control explains itself on hover');
+
+    // A bird first, so the draft stays loadable while the block is being moved.
+    await page.keyboard.press('9');
+    const perch = await screenOf(page, { x: 1200, y: 840 });
+    await page.mouse.click(perch.x, perch.y);
+
+    // A block placed at the pressed point, then grabbed and lifted: free placement plus drag.
+    await page.keyboard.press('1');
+    const at = await screenOf(page, { x: 900, y: 780 });
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction(() => window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    const lifted = await screenOf(page, { x: 900, y: 600 });
+    await page.mouse.move(lifted.x, lifted.y, { steps: 6 });
+    await page.mouse.up();
+    const anchor = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block')?.y);
+    assert.ok(anchor !== undefined && Math.abs(anchor - 600) <= 12, `the block followed the pointer to y 600: ${anchor}`);
+    const json = await page.evaluate(() => window.__editor.exportJson());
+    assert.ok(JSON.parse(json).objects.some((o) => Math.abs(o.y - 600) <= 12), 'the exported body sits at the lifted height');
+
+    // Turning the selected piece tilts every body it produced.
+    await page.keyboard.press('.');
+    await page.keyboard.press('.');
+    const turned = JSON.parse(await page.evaluate(() => window.__editor.exportJson()));
+    assert.ok(turned.objects.some((o) => o.angle === 30), 'the block carries a 30 degree angle');
+
+    // Undo steps back through the turns first, then through the drag, then the placement.
+    await page.keyboard.press('u');
+    await page.keyboard.press('u');
+    const settled = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.ok(settled && Math.abs(settled.y - 600) <= 12, `the drag is still there after two undos: ${settled?.y}`);
+    assert.ok(!settled.angle, 'the turns are gone');
+    await page.keyboard.press('u');
+    const placed = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block')?.y);
+    assert.ok(placed !== undefined && Math.abs(placed - 780) <= 12, `the third undo brings the piece back to where it was placed: ${placed}`);
+
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await waitShootable(page);
+    await fireShot(page, 60, -15);
+    await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
+  });
+});
+
 test('a hand-authored track plays on its stage (M23)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());

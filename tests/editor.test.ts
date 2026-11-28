@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { LevelDef } from '../src/levels/index.ts';
 import { LEVELS } from '../src/levels/index.ts';
 import { createEditor, type EditorDeps } from '../src/ui/editor.ts';
-import { emptyDraft } from '../src/levels/draft.ts';
+import { emptyDraft, pieceAnchor } from '../src/levels/draft.ts';
 
 /**
  * Fake DOM for the editor panel (M23). The panel only uses createElement, appendChild,
@@ -137,7 +137,7 @@ describe('level editor UI (M23)', () => {
     const before = editor.draft().pieces.length;
     editor.pointerDown({ x: 900, y: 820 }); // same column footprint
     assert.equal(editor.draft().pieces.length, before, 'the press selected, it did not place');
-    const selected = findButton(mount, (text) => text.includes('column 30x130'));
+    const selected = findButton(mount, (text) => text.includes('rectangle 30x130'));
     assert.ok(selected, 'the piece list shows the column');
     assert.match(selected!.className, /is-selected/);
   });
@@ -164,6 +164,86 @@ describe('level editor UI (M23)', () => {
     assert.equal(editor.draft().pieces.length, 3);
     assert.ok(editor.key('u'));
     assert.equal(editor.draft().pieces.length, 4, 'undo brings the deleted piece back');
+  });
+
+  test('dragging a piece moves it, and one drag is one undo step', () => {
+    const { editor, previews } = makeEditor();
+    editor.open();
+    editor.key('9'); // a bird first, so the stage is loadable while the block is being moved
+    editor.pointerDown({ x: 1200, y: 840 });
+    editor.key('1');
+    editor.pointerDown({ x: 900, y: 800 }); // a block whose centre is the press point
+    editor.pointerMove({ x: 950, y: 700 });
+    editor.pointerUp();
+    const piece = editor.draft().pieces.find((p) => p.kind === 'block')!;
+    assert.equal(pieceAnchor(piece).x, 950);
+    assert.equal(pieceAnchor(piece).y, 700, 'the block is lifted off the floor');
+    const last = previews[previews.length - 1]!;
+    assert.ok(last.objects!.some((o) => Math.abs(o.y - 700) < 1), 'the preview shows the piece at its new height');
+    assert.ok(editor.key('u'));
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'block'), undefined, 'undo takes the fresh placement back');
+  });
+
+  test('a drag of an existing piece undoes as one step', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.key('9');
+    editor.pointerDown({ x: 1200, y: 840 });
+    editor.key('2'); // the stack slot
+    editor.pointerDown({ x: 1100, y: 800 });
+    editor.pointerUp();
+    const moved = editor.draft().pieces.find((p) => p.kind === 'stack')!;
+    assert.equal(pieceAnchor(moved).y, 800);
+    // Press on the pile and drag it upward: a structure carries its whole shape.
+    editor.pointerDown({ x: 1100, y: 790 });
+    editor.pointerMove({ x: 1100, y: 600 });
+    editor.pointerUp();
+    assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'stack')!).y, 600);
+    assert.ok(editor.key('u'));
+    assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'stack')!).y, 800, 'the whole drag reverted');
+  });
+
+  test('turning a piece rotates every body it produced', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.key('9');
+    editor.pointerDown({ x: 1200, y: 840 });
+    editor.key('3'); // the shelter slot
+    editor.pointerDown({ x: 900, y: 800 });
+    editor.pointerUp();
+    assert.ok(editor.key('.'), '. turns the selected piece');
+    const piece = editor.draft().pieces.find((p) => p.kind === 'hut')!;
+    assert.equal(piece.angle, 15);
+    const json = editor.exportJson();
+    assert.match(json, /"angle": 15/, 'every body of the shelter arrives tilted');
+    assert.ok(editor.key(','));
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 0);
+  });
+
+  test('nudging the selected piece moves it without a drag', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.key('9');
+    editor.pointerDown({ x: 1200, y: 840 });
+    editor.key('1');
+    editor.pointerDown({ x: 900, y: 800 });
+    editor.pointerUp();
+    assert.ok(editor.key('['));
+    assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'block')!).x, 890);
+  });
+
+  test('controls explain themselves on hover', () => {
+    const { editor, mount } = makeEditor();
+    editor.open();
+    const shelter = findButton(mount, (text) => text.startsWith('shelter'))!;
+    assert.match((shelter as unknown as { title: string }).title, /two columns/, 'the palette says what a shelter is');
+    editor.pointerDown({ x: 900, y: 800 });
+    const up = findButton(mount, (text) => text === 'up')!;
+    assert.match((up as unknown as { title: string }).title, /stack/i, 'the move buttons say they stack pieces');
+    const rotate = findButton(mount, (text) => text.startsWith('rotate'))!;
+    assert.match((rotate as unknown as { title: string }).title, /turn/i);
+    const sections = mount.children[0]!.children.filter((c) => c.className === 'editor-section');
+    assert.ok(sections.length >= 4, 'the panel is grouped into sections');
   });
 
   test('a shipped stage opens for editing', () => {

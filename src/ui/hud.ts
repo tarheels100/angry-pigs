@@ -38,7 +38,7 @@ export function createHud(el: HTMLElement): Hud {
     <div class="hud-message" data-stat="message"></div>
     <div class="hud-actions">
       <button class="hud-restart" type="button">restart</button>
-      <button class="hud-edit" type="button">edit</button>
+      <button class="hud-edit" type="button" title="open the level editor: press the stage to place a piece, drag it to move it">edit</button>
       <button class="hud-menu" type="button">menu</button>
     </div>
   `;

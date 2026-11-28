@@ -560,3 +560,30 @@ editor's model is a **draft**: a list of *pieces*, each one a call into `src/lev
 Consequence: the editor is shipped in the artifact, opened with `E` or the HUD button, and drafts
 persist to `localStorage`. Editing never enters a recorded run — the simulation does not read the
 DOM. `docs/level-editor.md` documents the palette and the export.
+
+## D44 — a piece has an anchor, not a floor
+
+**Date:** M24 · **Status:** accepted
+
+D43 left pieces floor-bound: builders author from `GROUND_TOP`, so the editor could only move a
+piece sideways, and stacking was a parameter (`stackUp`) rather than something you could do by
+hand. M24 makes a piece's position free by giving every piece in `src/levels/draft.ts` an
+**anchor**.
+
+- The anchor is the **centre** for a block, ball, prop, and static slab; the **base line** for a
+  structure; the **perch surface** for a bird. That is what a pointer press means: a rectangle
+  lands centred under the cursor, a shelter stands on the line under the cursor.
+- Expansion lifts a base piece by `anchor.y - GROUND_TOP` and rotates every body it produced about
+  the anchor. `src/levels/pieces.ts` stays untouched: the builders still author from the ground and
+  the draft is what lifts and turns their output.
+- Rotation is degrees written into `LevelObject.angle` (docs/level-format.md), so physics gains no
+  new concept. Statics and scenery cannot rotate, because the level format gives them no angle.
+- An omitted anchor means the ground, so a draft with no height edits expands exactly as an M23
+  draft did and re-exporting a shipped stage still reproduces it.
+- Dragging is one gesture, not one edit per pointer move: grabbing pushes a single undo entry,
+  moves update the draft without history, the preview reloads on a 60 ms throttle, and release
+  settles. Ground and wall statics move from the piece list, never by a canvas press — the ground
+  slab spans the stage and would swallow every press.
+
+Consequence: stacking, floating structures, and tilted shelters are editable in the panel
+(`docs/level-editor.md`), and the exported JSON is the same contract a shipped level file holds.

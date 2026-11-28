@@ -35,7 +35,7 @@ export type PieceKind =
 export const PIECE_KINDS: PieceKind[] = ['block', 'stack', 'hut', 'tower', 'platform', 'bridge', 'wall', 'ball', 'bird', 'prop', 'static'];
 
 export const PIECE_LABELS: Record<PieceKind, string> = {
-  block: 'column',
+  block: 'block',
   stack: 'stack',
   hut: 'shelter',
   tower: 'tower',
@@ -52,12 +52,22 @@ export interface PieceBase {
   /** Stable id within a draft; the editor selects and deletes by it. */
   id: string;
   kind: PieceKind;
-  /** World x of the piece's centre. Structural pieces rest on `GROUND_TOP`. */
+  /** World x of the piece's anchor. */
   x: number;
+  /**
+   * World y of the piece's anchor. A piece is placed anywhere, not against the floor (M24):
+   * for a block, ball, prop or static the anchor is its **centre**; for a structure or a bird it
+   * is the **base line** the piece stands on. Omitted means the ground (`GROUND_TOP`).
+   */
+  y?: number;
+  /** Rotation in degrees about the anchor, applied to the piece's expanded bodies. Only kinds
+   * that produce `LevelObject`s can rotate — statics and scenery have no angle (docs/level-format.md).
+   */
+  angle?: number | undefined;
 }
 
-export interface BlockPiece extends PieceBase { kind: 'block'; material: BlockMaterial; w: number; h: number; y?: number; }
-export interface BallPiece extends PieceBase { kind: 'ball'; material: BlockMaterial; r: number; y?: number; }
+export interface BlockPiece extends PieceBase { kind: 'block'; material: BlockMaterial; w: number; h: number; }
+export interface BallPiece extends PieceBase { kind: 'ball'; material: BlockMaterial; r: number; }
 export interface BirdPiece extends PieceBase { kind: 'bird'; r: number; variant: string; facing: 'right' | 'left'; }
 export interface HutPiece extends PieceBase { kind: 'hut'; width: number; height: number; columns: BlockMaterial; roof: BlockMaterial; screen: BlockMaterial; screenHeight: number; }
 export interface TowerPiece extends PieceBase { kind: 'tower'; width: number; legs: number; legHeight: number; storeyColumns: number; storeyHeight: number; storeys: number; roof: BlockMaterial; }
@@ -98,96 +108,166 @@ export interface FieldSpec {
   step: number;
   /** A field whose values are a fixed vocabulary rather than a range. */
   choices?: string[];
+  /** Hover text for the control; the editor shows it as a tooltip. */
+  tip?: string;
 }
+
+/** Height limits shared by every piece: inside the stage bounds, above the ground. */
+const HEIGHT_MIN = 20;
+const HEIGHT_MAX = 880;
+
+const Y_FIELD = (label: string, tip: string): FieldSpec => ({ key: 'y', label, min: HEIGHT_MIN, max: HEIGHT_MAX, step: 10, tip });
+const ROTATE_FIELD: FieldSpec = {
+  key: 'angle',
+  label: 'rotate',
+  min: -180,
+  max: 180,
+  step: 15,
+  tip: 'turn the piece about its anchor, in degrees. Bodies arrive at this angle.',
+};
 
 export const PIECE_FIELDS: Record<PieceKind, FieldSpec[]> = {
   block: [
-    { key: 'w', label: 'width', min: 10, max: 160, step: 10 },
-    { key: 'h', label: 'height', min: 20, max: 400, step: 20 },
-    { key: 'y', label: 'centre height', min: 20, max: 820, step: 10 },
-    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'w', label: 'width', min: 10, max: 160, step: 10, tip: 'full width of the rectangle, in world units' },
+    { key: 'h', label: 'height', min: 20, max: 400, step: 20, tip: 'full height of the rectangle, in world units' },
+    Y_FIELD('centre height', 'height of the rectangle\'s centre above the world floor — drag it up to stack it'),
+    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what it is made of: glass breaks easiest, metal last' },
+    ROTATE_FIELD,
   ],
   stack: [
-    { key: 'count', label: 'blocks', min: 1, max: 8, step: 1 },
-    { key: 'w', label: 'width', min: 10, max: 160, step: 10 },
-    { key: 'h', label: 'block height', min: 20, max: 200, step: 20 },
-    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'count', label: 'blocks', min: 1, max: 8, step: 1, tip: 'how many blocks are piled' },
+    { key: 'w', label: 'width', min: 10, max: 160, step: 10, tip: 'full width of each block' },
+    { key: 'h', label: 'block height', min: 20, max: 200, step: 20, tip: 'height of each block in the pile' },
+    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the pile is made of' },
+    Y_FIELD('base height', 'the floor the pile stands on — lift it to hang a pile in the air'),
+    ROTATE_FIELD,
   ],
   hut: [
-    { key: 'width', label: 'inside width', min: 60, max: 400, step: 20 },
-    { key: 'height', label: 'leg height', min: 60, max: 400, step: 20 },
-    { key: 'columns', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
-    { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
-    { key: 'screen', label: 'screen wall', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
-    { key: 'screenHeight', label: 'screen height', min: 40, max: 500, step: 20 },
+    { key: 'width', label: 'inside width', min: 60, max: 400, step: 20, tip: 'gap between the two support columns' },
+    { key: 'height', label: 'leg height', min: 60, max: 400, step: 20, tip: 'how tall the support columns are' },
+    { key: 'columns', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the support columns' },
+    { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the roof slab' },
+    { key: 'screen', label: 'screen wall', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the front wall facing the launcher' },
+    { key: 'screenHeight', label: 'screen height', min: 40, max: 500, step: 20, tip: 'how tall the front wall is' },
+    Y_FIELD('base height', 'the floor the shelter stands on'),
+    ROTATE_FIELD,
   ],
   tower: [
-    { key: 'width', label: 'width', min: 60, max: 400, step: 20 },
-    { key: 'legs', label: 'legs', min: 1, max: 5, step: 1 },
-    { key: 'legHeight', label: 'leg height', min: 60, max: 400, step: 20 },
-    { key: 'storeys', label: 'storeys', min: 1, max: 4, step: 1 },
-    { key: 'storeyColumns', label: 'storey columns', min: 1, max: 5, step: 1 },
-    { key: 'storeyHeight', label: 'storey height', min: 40, max: 300, step: 20 },
-    { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'width', label: 'width', min: 60, max: 400, step: 20, tip: 'how wide the tower is' },
+    { key: 'legs', label: 'legs', min: 1, max: 5, step: 1, tip: 'how many columns carry the storeys' },
+    { key: 'legHeight', label: 'leg height', min: 60, max: 400, step: 20, tip: 'height of the leg columns under the first storey' },
+    { key: 'storeys', label: 'storeys', min: 1, max: 4, step: 1, tip: 'how many glass storeys are stacked' },
+    { key: 'storeyColumns', label: 'storey columns', min: 1, max: 5, step: 1, tip: 'how many blocks per storey' },
+    { key: 'storeyHeight', label: 'storey height', min: 40, max: 300, step: 20, tip: 'height of one storey' },
+    { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the roof slab' },
+    Y_FIELD('base height', 'the floor the tower stands on'),
+    ROTATE_FIELD,
   ],
   platform: [
-    { key: 'span', label: 'span', min: 60, max: 600, step: 20 },
-    { key: 'height', label: 'leg height', min: 40, max: 400, step: 20 },
-    { key: 'supports', label: 'supports', min: 1, max: 5, step: 1 },
-    { key: 'material', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
-    { key: 'beam', label: 'beam', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'span', label: 'span', min: 60, max: 600, step: 20, tip: 'width of the beam' },
+    { key: 'height', label: 'leg height', min: 40, max: 400, step: 20, tip: 'how high the beam sits above the base' },
+    { key: 'supports', label: 'supports', min: 1, max: 5, step: 1, tip: 'how many columns hold the beam' },
+    { key: 'material', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the support columns' },
+    { key: 'beam', label: 'beam', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the beam that crushes' },
+    Y_FIELD('base height', 'the floor the legs stand on'),
+    ROTATE_FIELD,
   ],
   bridge: [
-    { key: 'span', label: 'span', min: 120, max: 900, step: 40 },
-    { key: 'height', label: 'pier height', min: 60, max: 400, step: 20 },
-    { key: 'piers', label: 'piers', min: 2, max: 6, step: 1 },
-    { key: 'material', label: 'piers', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
-    { key: 'deck', label: 'deck', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'span', label: 'span', min: 120, max: 900, step: 40, tip: 'distance the deck covers' },
+    { key: 'height', label: 'pier height', min: 60, max: 400, step: 20, tip: 'how high the deck sits above the base' },
+    { key: 'piers', label: 'piers', min: 2, max: 6, step: 1, tip: 'how many piers hold the deck up' },
+    { key: 'material', label: 'piers', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the piers' },
+    { key: 'deck', label: 'deck', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the deck' },
+    Y_FIELD('base height', 'the floor the piers stand on'),
+    ROTATE_FIELD,
   ],
   wall: [
-    { key: 'courseW', label: 'course width', min: 20, max: 160, step: 10 },
-    { key: 'courseH', label: 'course height', min: 20, max: 160, step: 10 },
-    { key: 'courses', label: 'courses', min: 1, max: 8, step: 1 },
-    { key: 'columns', label: 'columns', min: 1, max: 5, step: 1 },
-    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'courseW', label: 'course width', min: 20, max: 160, step: 10, tip: 'width of one brick course' },
+    { key: 'courseH', label: 'course height', min: 20, max: 160, step: 10, tip: 'height of one brick course' },
+    { key: 'courses', label: 'courses', min: 1, max: 8, step: 1, tip: 'how many courses tall the wall is' },
+    { key: 'columns', label: 'columns', min: 1, max: 5, step: 1, tip: 'how many bricks wide the wall is' },
+    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the wall is built from' },
+    Y_FIELD('base height', 'the floor the wall stands on'),
+    ROTATE_FIELD,
   ],
   ball: [
-    { key: 'r', label: 'radius', min: 8, max: 60, step: 4 },
-    { key: 'y', label: 'centre height', min: 20, max: 820, step: 10 },
-    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES },
+    { key: 'r', label: 'radius', min: 8, max: 60, step: 4, tip: 'radius of the ball' },
+    Y_FIELD('centre height', 'height of the ball\'s centre above the world floor'),
+    { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the ball is made of' },
   ],
   bird: [
-    { key: 'r', label: 'radius', min: 10, max: 40, step: 2 },
-    { key: 'variant', label: 'silhouette', min: 0, max: 0, step: 1, choices: [...BIRD_VARIANTS] },
-    { key: 'facing', label: 'facing', min: 0, max: 0, step: 1, choices: ['right', 'left'] },
+    { key: 'r', label: 'radius', min: 10, max: 40, step: 2, tip: 'size of the bird' },
+    { key: 'variant', label: 'silhouette', min: 0, max: 0, step: 1, choices: [...BIRD_VARIANTS], tip: 'the shape the theme paints (art only, never physics)' },
+    { key: 'facing', label: 'facing', min: 0, max: 0, step: 1, choices: ['right', 'left'], tip: 'which way the bird looks' },
+    Y_FIELD('perch height', 'the surface the bird sits on — lift it onto a beam'),
   ],
   prop: [
-    { key: 'prop', label: 'kind', min: 0, max: 0, step: 1, choices: ['tree', 'ridge', 'plinth'] },
-    { key: 'w', label: 'width', min: 20, max: 400, step: 20 },
-    { key: 'h', label: 'height', min: 20, max: 800, step: 20 },
+    { key: 'prop', label: 'kind', min: 0, max: 0, step: 1, choices: ['tree', 'ridge', 'plinth'], tip: 'which backdrop art to paint; scenery never carries the level' },
+    { key: 'w', label: 'width', min: 20, max: 400, step: 20, tip: 'width of the art' },
+    { key: 'h', label: 'height', min: 20, max: 800, step: 20, tip: 'height of the art' },
+    Y_FIELD('centre height', 'height of the art\'s centre above the world floor'),
   ],
   static: [
-    { key: 'w', label: 'width', min: 40, max: 800, step: 40 },
-    { key: 'h', label: 'height', min: 10, max: 200, step: 10 },
-    { key: 'type', label: 'type', min: 0, max: 0, step: 1, choices: ['ground', 'wall'] },
+    { key: 'w', label: 'width', min: 40, max: 800, step: 40, tip: 'width of the immovable slab' },
+    { key: 'h', label: 'height', min: 10, max: 200, step: 10, tip: 'thickness of the slab' },
+    Y_FIELD('centre height', 'height of the slab\'s centre: a wall floats, a floor catches falling bodies'),
+    { key: 'type', label: 'type', min: 0, max: 0, step: 1, choices: ['ground', 'wall'], tip: 'ground is the floor bodies land on; wall is a fixed barrier' },
   ],
 };
 
-/** Sensible starting parameters per kind, tuned to the shipped stages. */
-export function defaultPiece(kind: PieceKind, x: number, id: string): Piece {
+/** Sensible starting parameters per kind, tuned to the shipped stages. `y` is the anchor the
+ * piece is placed at — the pressed point in the editor, the ground when it is omitted. */
+export function defaultPiece(kind: PieceKind, x: number, id: string, y?: number): Piece {
+  const anchor = y ?? GROUND_TOP;
   switch (kind) {
-    case 'block': return { id, kind, x, y: GROUND_TOP - 65, material: 'glass', w: 30, h: 130 };
-    case 'stack': return { id, kind, x, material: 'wood', w: 40, h: 90, count: 3 };
-    case 'hut': return { id, kind, x, width: 150, height: 200, columns: 'wood', roof: 'glass', screen: 'wood', screenHeight: 240 };
-    case 'tower': return { id, kind, x, width: 120, legs: 2, legHeight: 200, storeys: 1, storeyColumns: 2, storeyHeight: 150, roof: 'glass' };
-    case 'platform': return { id, kind, x, span: 180, height: 150, supports: 2, material: 'wood', beam: 'glass' };
-    case 'bridge': return { id, kind, x, span: 400, height: 200, piers: 3, material: 'wood', deck: 'glass' };
-    case 'wall': return { id, kind, x, courseW: 80, courseH: 90, courses: 3, columns: 1, material: 'stone' };
-    case 'ball': return { id, kind, x, y: GROUND_TOP - 20, material: 'wood', r: 20 };
-    case 'bird': return { id, kind, x, r: 20, variant: 'worker', facing: 'right' };
-    case 'prop': return { id, kind, x, prop: 'tree', w: 110, h: 520, y: GROUND_TOP - 260 };
-    case 'static': return { id, kind, x, w: 300, h: 30, y: GROUND_TOP - 15, type: 'ground' };
+    // A centre piece pressed on empty stage defaults to resting on the ground, so a piece placed
+    // without a height still sits where shipped stages sit.
+    case 'block': return { id, kind, x, y: y ?? GROUND_TOP - 65, material: 'glass', w: 30, h: 130 };
+    case 'stack': return { id, kind, x, y: anchor, material: 'wood', w: 40, h: 90, count: 3 };
+    case 'hut': return { id, kind, x, y: anchor, width: 150, height: 200, columns: 'wood', roof: 'glass', screen: 'wood', screenHeight: 240 };
+    case 'tower': return { id, kind, x, y: anchor, width: 120, legs: 2, legHeight: 200, storeys: 1, storeyColumns: 2, storeyHeight: 150, roof: 'glass' };
+    case 'platform': return { id, kind, x, y: anchor, span: 180, height: 150, supports: 2, material: 'wood', beam: 'glass' };
+    case 'bridge': return { id, kind, x, y: anchor, span: 400, height: 200, piers: 3, material: 'wood', deck: 'glass' };
+    case 'wall': return { id, kind, x, y: anchor, courseW: 80, courseH: 90, courses: 3, columns: 1, material: 'stone' };
+    case 'ball': return { id, kind, x, y: y ?? GROUND_TOP - 20, material: 'wood', r: 20 };
+    case 'bird': return { id, kind, x, y: anchor, r: 20, variant: 'worker', facing: 'right' };
+    case 'prop': return { id, kind, x, prop: 'tree', w: 110, h: 520, y: y ?? GROUND_TOP - 260 };
+    case 'static': return { id, kind, x, w: 300, h: 30, y: y ?? GROUND_TOP - 15, type: 'ground' };
   }
+}
+
+/** The anchor a piece rests on and rotates about. */
+export function pieceAnchor(piece: Piece): { x: number; y: number } {
+  const y = piece.y ?? GROUND_TOP;
+  return { x: piece.x, y };
+}
+
+/**
+ * Clamp a world point into the stage bounds so a dragged piece stays loadable. The loader checks
+ * body centres against `bounds`, so an anchor outside them is an error rather than a warning.
+ */
+export function clampToDraft(draft: Draft, point: { x: number; y: number }): { x: number; y: number } {
+  return {
+    x: Math.min(draft.bounds.width, Math.max(0, point.x)),
+    y: Math.min(draft.bounds.height, Math.max(HEIGHT_MIN, point.y)),
+  };
+}
+
+/**
+ * Move a piece's anchor. Structures and birds carry their base line, so the whole piece travels;
+ * blocks, balls, props and statics carry their centre.
+ */
+export function movePiece(piece: Piece, point: { x: number; y: number }): Piece {
+  const anchor = pieceAnchor(piece);
+  const dx = point.x - anchor.x;
+  const dy = point.y - anchor.y;
+  const next = { ...piece, x: piece.x + dx } as Piece;
+  if (piece.kind === 'prop' || piece.kind === 'static') {
+    next.y = (piece as PropPiece | StaticPiece).y + dy;
+  } else {
+    next.y = anchor.y + dy;
+  }
+  return next;
 }
 
 export function emptyDraft(name = 'custom-stage'): Draft {
@@ -203,9 +283,12 @@ export function emptyDraft(name = 'custom-stage'): Draft {
   };
 }
 
-/** Read one numeric or vocabulary parameter of a piece. The editor drives fields generically. */
+/** Read one numeric or vocabulary parameter of a piece. The editor drives fields generically.
+ * Optional fields read as their default: an omitted `y` is the ground, an omitted `angle` is 0°. */
 export function pieceParam(piece: Piece, key: string): number | string {
   const value = (piece as unknown as Record<string, unknown>)[key];
+  if (value === undefined && key === 'y') return pieceAnchor(piece).y;
+  if (value === undefined && key === 'angle') return 0;
   if (typeof value === 'number') return value;
   if (typeof value === 'string') return value;
   throw new Error(`piece "${piece.kind}" has no parameter "${key}"`);
@@ -214,53 +297,82 @@ export function pieceParam(piece: Piece, key: string): number | string {
 /** Write one parameter. Returns a new piece; drafts are replaced rather than mutated in place. */
 export function withParam(piece: Piece, key: string, value: number | string): Piece {
   const next = { ...(piece as unknown as Record<string, unknown>), [key]: value } as unknown as Piece;
-  // Scenery and statics are drawn from their own height, so re-seat them when it changes.
-  if (next.kind === 'prop') next.y = GROUND_TOP - next.h / 2;
-  if (next.kind === 'static') next.y = (piece as StaticPiece).y;
+  // Scenery is drawn from its own height, so re-seating it only applies when the height changes;
+  // an explicit `y` edit is the author's choice and is left alone (M24 free placement).
+  if (next.kind === 'prop' && key === 'h') next.y = GROUND_TOP - next.h / 2;
   return next;
+}
+
+/**
+ * Put the bodies a piece produced at its anchor. A `base` piece (a structure, a bird) is lifted by
+ * the anchor's height above the ground, because builders author from `GROUND_TOP` upward; a `centre`
+ * piece (a block, a ball) is already authored at the anchor. Then both rotate about the anchor, so
+ * a rotated shelter turns as a whole rather than falling apart (docs/level-format.md).
+ */
+function placeBodies(objects: LevelObject[], piece: Piece, mode: 'base' | 'centre'): LevelObject[] {
+  const anchor = pieceAnchor(piece);
+  const lift = mode === 'base' ? anchor.y - GROUND_TOP : 0;
+  const degrees = piece.angle ?? 0;
+  if (lift === 0 && degrees === 0) return objects;
+  const rad = (degrees * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return objects.map((o) => {
+    const y = o.y + lift;
+    const dx = o.x - anchor.x;
+    const dy = y - anchor.y;
+    return {
+      ...o,
+      x: anchor.x + dx * cos - dy * sin,
+      y: anchor.y + dx * sin + dy * cos,
+      angle: (o.angle ?? 0) + degrees,
+    };
+  });
 }
 
 /** Expand one piece into the level data the loader consumes. */
 export function expandPiece(piece: Piece): { objects: LevelObject[]; targets: LevelObject[]; scenery: SceneryItem[]; statics: LevelStatic[] } {
+  const base = pieceAnchor(piece).y;
   switch (piece.kind) {
     case 'block':
       return {
-        objects: [{ type: 'block', material: piece.material, x: piece.x, y: piece.y ?? GROUND_TOP - piece.h / 2, w: piece.w, h: piece.h }],
+        objects: placeBodies([{ type: 'block', material: piece.material, x: piece.x, y: base, w: piece.w, h: piece.h }], piece, 'centre'),
         targets: [], scenery: [], statics: [],
       };
     case 'stack':
       return {
-        objects: stackUp(piece.x, Array.from({ length: piece.count }, () => ({ material: piece.material, w: piece.w, h: piece.h }))).blocks,
+        objects: placeBodies(stackUp(piece.x, Array.from({ length: piece.count }, () => ({ material: piece.material, w: piece.w, h: piece.h }))).blocks, piece, 'base'),
         targets: [], scenery: [], statics: [],
       };
     case 'hut':
       return {
-        objects: hut(piece.x, {
+        objects: placeBodies(hut(piece.x, {
           width: piece.width, height: piece.height, columns: piece.columns, roof: piece.roof, screen: piece.screen, screenHeight: piece.screenHeight,
-        }),
+        }), piece, 'base'),
         targets: [], scenery: [], statics: [],
       };
     case 'tower':
       return {
-        objects: tower(piece.x, {
+        objects: placeBodies(tower(piece.x, {
           width: piece.width,
           legs: piece.legs,
           legHeight: piece.legHeight,
           roof: piece.roof,
           storeys: Array.from({ length: piece.storeys }, () => ({ material: 'glass' as BlockMaterial, columns: piece.storeyColumns, height: piece.storeyHeight })),
-        }),
+        }), piece, 'base'),
         targets: [], scenery: [], statics: [],
       };
     case 'platform':
-      return { objects: platform(piece.x, { span: piece.span, height: piece.height, supports: piece.supports, material: piece.material, beam: piece.beam }), targets: [], scenery: [], statics: [] };
+      return { objects: placeBodies(platform(piece.x, { span: piece.span, height: piece.height, supports: piece.supports, material: piece.material, beam: piece.beam }), piece, 'base'), targets: [], scenery: [], statics: [] };
     case 'bridge':
-      return { objects: bridge(piece.x - piece.span / 2, piece.x + piece.span / 2, { height: piece.height, piers: piece.piers, material: piece.material, deck: piece.deck }), targets: [], scenery: [], statics: [] };
+      return { objects: placeBodies(bridge(piece.x - piece.span / 2, piece.x + piece.span / 2, { height: piece.height, piers: piece.piers, material: piece.material, deck: piece.deck }), piece, 'base'), targets: [], scenery: [], statics: [] };
     case 'wall':
-      return { objects: barrierWall(piece.x, { courseW: piece.courseW, courseH: piece.courseH, courses: piece.courses, columns: piece.columns, material: piece.material }), targets: [], scenery: [], statics: [] };
+      return { objects: placeBodies(barrierWall(piece.x, { courseW: piece.courseW, courseH: piece.courseH, courses: piece.courses, columns: piece.columns, material: piece.material }), piece, 'base'), targets: [], scenery: [], statics: [] };
     case 'ball':
-      return { objects: [{ type: 'ball', material: piece.material, x: piece.x, y: piece.y ?? GROUND_TOP - piece.r, r: piece.r }], targets: [], scenery: [], statics: [] };
+      return { objects: placeBodies([{ type: 'ball', material: piece.material, x: piece.x, y: base, r: piece.r }], piece, 'centre'), targets: [], scenery: [], statics: [] };
     case 'bird':
-      return { objects: [], targets: [bird(piece.x, piece.r, GROUND_TOP, piece.variant, piece.facing)], scenery: [], statics: [] };
+      // A bird sits on its anchor surface, so a perch lifted onto a beam imports and exports the same way.
+      return { objects: [], targets: placeBodies([bird(piece.x, piece.r, GROUND_TOP, piece.variant, piece.facing)], piece, 'base'), scenery: [], statics: [] };
     case 'prop':
       return { objects: [], targets: [], scenery: [{ kind: piece.prop, x: piece.x, y: piece.y, w: piece.w, h: piece.h }], statics: [] };
     case 'static':
@@ -291,42 +403,52 @@ export function draftToLevelDef(draft: Draft): LevelDef {
   };
 }
 
-/** Axis-aligned bounds of a piece's expanded objects, or of the prop/static itself. */
+/** Axis-aligned bounds of a piece's expanded bodies (rotation included), or of the prop/static itself. */
 export function pieceFootprint(piece: Piece): Footprint {
   if (piece.kind === 'prop' || piece.kind === 'static') {
     return { left: piece.x - piece.w / 2, right: piece.x + piece.w / 2, top: piece.y - piece.h / 2, bottom: piece.y + piece.h / 2 };
   }
   if (piece.kind === 'bird') {
-    return { left: piece.x - piece.r, right: piece.x + piece.r, top: GROUND_TOP - piece.r * 2, bottom: GROUND_TOP };
+    const perch = pieceAnchor(piece).y;
+    return { left: piece.x - piece.r, right: piece.x + piece.r, top: perch - piece.r * 2, bottom: perch };
   }
-  const objects = expandPiece(piece).objects;
+  const anchor = pieceAnchor(piece);
+  const rad = ((piece.angle ?? 0) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-  for (const o of objects) {
-    const hw = o.w ?? (o.r ?? 0) * 2;
-    const hh = o.h ?? (o.r ?? 0) * 2;
-    left = Math.min(left, o.x - hw / 2);
-    right = Math.max(right, o.x + hw / 2);
-    top = Math.min(top, o.y - hh / 2);
-    bottom = Math.max(bottom, o.y + hh / 2);
+  for (const o of expandPiece(piece).objects) {
+    const hw = (o.w ?? (o.r ?? 0) * 2) / 2;
+    const hh = (o.h ?? (o.r ?? 0) * 2) / 2;
+    // A rotated box's axis-aligned bounds: its half-extents projected on each axis.
+    const ex = hw * cos + hh * sin;
+    const ey = hw * sin + hh * cos;
+    left = Math.min(left, o.x - ex);
+    right = Math.max(right, o.x + ex);
+    top = Math.min(top, o.y - ey);
+    bottom = Math.max(bottom, o.y + ey);
   }
-  if (!Number.isFinite(left)) return { left: piece.x, right: piece.x, top: GROUND_TOP, bottom: GROUND_TOP };
+  if (!Number.isFinite(left)) return { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y };
   return { left, right, top, bottom };
 }
 
 /** A short one-line description for the piece list. */
 export function pieceSummary(piece: Piece): string {
+  const anchor = pieceAnchor(piece);
+  const where = `${Math.round(anchor.x)}·${Math.round(anchor.y)}`;
+  const turned = piece.angle ? ` ${piece.angle}°` : '';
   switch (piece.kind) {
-    case 'block': return `${piece.material} column ${piece.w}x${piece.h} at ${Math.round(piece.x)}`;
-    case 'stack': return `${piece.count}x ${piece.material} ${piece.w}x${piece.h} at ${Math.round(piece.x)}`;
-    case 'hut': return `shelter ${piece.width}x${piece.height}, ${piece.columns} legs, ${piece.roof} roof at ${Math.round(piece.x)}`;
-    case 'tower': return `tower ${piece.width} wide, ${piece.storeys} storey(s) at ${Math.round(piece.x)}`;
-    case 'platform': return `beam on ${piece.supports} legs, span ${piece.span} at ${Math.round(piece.x)}`;
-    case 'bridge': return `bridge span ${piece.span}, ${piece.piers} piers at ${Math.round(piece.x)}`;
-    case 'wall': return `${piece.material} wall ${piece.columns}x${piece.courses} courses at ${Math.round(piece.x)}`;
-    case 'ball': return `${piece.material} ball r${piece.r} at ${Math.round(piece.x)}`;
-    case 'bird': return `${piece.variant} bird (${piece.facing}) at ${Math.round(piece.x)}`;
-    case 'prop': return `${piece.prop} prop ${piece.w}x${piece.h} at ${Math.round(piece.x)}`;
-    case 'static': return `${piece.type} ${piece.w}x${piece.h} at ${Math.round(piece.x)}`;
+    case 'block': return `${piece.material} rectangle ${piece.w}x${piece.h} at ${where}${turned}`;
+    case 'stack': return `${piece.count}x ${piece.material} ${piece.w}x${piece.h} at ${where}${turned}`;
+    case 'hut': return `shelter ${piece.width}x${piece.height}, ${piece.columns} legs, ${piece.roof} roof at ${where}${turned}`;
+    case 'tower': return `tower ${piece.width} wide, ${piece.storeys} storey(s) at ${where}${turned}`;
+    case 'platform': return `beam on ${piece.supports} legs, span ${piece.span} at ${where}${turned}`;
+    case 'bridge': return `bridge span ${piece.span}, ${piece.piers} piers at ${where}${turned}`;
+    case 'wall': return `${piece.material} wall ${piece.columns}x${piece.courses} courses at ${where}${turned}`;
+    case 'ball': return `${piece.material} ball r${piece.r} at ${where}`;
+    case 'bird': return `${piece.variant} bird (${piece.facing}) at ${where}`;
+    case 'prop': return `${piece.prop} prop ${piece.w}x${piece.h} at ${where}`;
+    case 'static': return `${piece.type} ${piece.w}x${piece.h} at ${where}`;
   }
 }
 
@@ -364,7 +486,11 @@ export function validateDraft(draft: Draft): DraftReport {
       const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (overlapX > 2 && overlapY > 2) {
-        warnings.push(`${structural[i]!.kind} at ${Math.round(structural[i]!.x)} overlaps ${structural[j]!.kind} at ${Math.round(structural[j]!.x)}`);
+        warnings.push(
+          `${structural[i]!.kind} at ${Math.round(structural[i]!.x)}·${Math.round(pieceAnchor(structural[i]!).y)}` +
+            ` overlaps ${structural[j]!.kind} at ${Math.round(structural[j]!.x)}·${Math.round(pieceAnchor(structural[j]!).y)}` +
+            ' — bodies arrive interpenetrating, so nudge one apart',
+        );
       }
     }
   }
@@ -410,22 +536,22 @@ export function draftFromDef(def: LevelDef): Draft {
     if (o.target) {
       const variant = (o.variant ?? 'worker').replace('-flipped', '');
       pieces.push({
-        id: `import-bird-${n++}`, kind: 'bird', x: o.x, r: o.r ?? 20,
+        id: `import-bird-${n++}`, kind: 'bird', x: o.x, y: o.y + (o.r ?? 20), r: o.r ?? 20,
         variant: (BIRD_VARIANTS as readonly string[]).includes(variant) ? variant : 'worker',
         facing: (o.variant ?? '').endsWith('-flipped') ? 'left' : 'right',
       });
     } else if (o.type === 'ball') {
-      pieces.push({ id: `import-ball-${n++}`, kind: 'ball', x: o.x, material: o.material as BlockMaterial, r: o.r ?? 20, y: o.y });
+      pieces.push({ id: `import-ball-${n++}`, kind: 'ball', x: o.x, material: o.material as BlockMaterial, r: o.r ?? 20, y: o.y, angle: o.angle });
     } else {
-      // A block keeps its own height: an elevated roof imports as a block at its own y, so
-      // re-exporting a shipped stage reproduces it instead of freezing it into a static slab.
-      pieces.push({ id: `import-block-${n++}`, kind: 'block', x: o.x, y: o.y, material: o.material as BlockMaterial, w: o.w ?? 40, h: o.h ?? 40 });
+      // A block keeps its own centre height and angle: an elevated or tilted roof imports as a
+      // block at that height and angle, so re-exporting a shipped stage reproduces it.
+      pieces.push({ id: `import-block-${n++}`, kind: 'block', x: o.x, y: o.y, material: o.material as BlockMaterial, w: o.w ?? 40, h: o.h ?? 40, angle: o.angle });
     }
   }
   for (const s of def.targets ?? []) {
     const variant = (s.variant ?? 'worker').replace('-flipped', '');
     pieces.push({
-      id: `import-target-${n++}`, kind: 'bird', x: s.x, r: s.r ?? 20,
+      id: `import-target-${n++}`, kind: 'bird', x: s.x, y: s.y + (s.r ?? 20), r: s.r ?? 20,
       variant: (BIRD_VARIANTS as readonly string[]).includes(variant) ? variant : 'worker',
       facing: (s.variant ?? '').endsWith('-flipped') ? 'left' : 'right',
     });
