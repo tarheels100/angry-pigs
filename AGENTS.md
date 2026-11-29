@@ -29,6 +29,17 @@ request as **scoped**.
 | `scoped:` | timely change, quick feedback | Do exactly the named change, run the relevant gate, report. No extra work. |
 | `autonomous:` | continuous work, no check-ins | Work until **all requested work is complete, tests pass, and the work is committed and pushed** — or until a blocker needs the user. Then stop and report. |
 
+### Finishing a large effort: push, in any mode
+
+Completing a **major feature or large effort** (the push-work-plan kind below: several milestone
+areas, several layers, or more than a couple of commits) ends with the work **committed and pushed**
+once its gates are green — `npm run check`, `npm run test:browser`, `npm run check:determinism` —
+whether the request was marked `scoped:` or `autonomous:`. Do not leave finished, verified work as a
+local commit waiting for a separate instruction.
+
+A **small change** (one bug fix, one docs tweak, one tuning value) stays local unless the user asks
+for a push; report the commit and let them decide.
+
 `autonomous:` carries an **implicit finish line**, so it does not need one spelled out:
 complete the requested work, leave the gates green, commit and push. The one way it ends early
 is a real blocker — a decision only the user can make, or a scope boundary it cannot cross —
@@ -102,7 +113,9 @@ For every large push:
    the last green gate run, and any constants/measurements discovered so far. A resumed
    session must be able to read only this file and continue without re-deriving context.
 4. **Commit the plan file with the work it describes**, so the record is in history.
-5. **Never delete the file.** When the push finishes, add a closing section: final
+5. **Push when the push completes.** Gates green, work committed, then pushed (see *Finishing a
+   large effort* above).
+6. **Never delete the file.** When the push finishes, add a closing section: final
    outcome, gate results, what was deferred, and follow-up work. `docs/pushes/` is the
    permanent record of how the project got here — the earlier habit of deleting
    `docs/working-plan.md` after a push is retired.
