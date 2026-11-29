@@ -32,6 +32,8 @@ test('release artifact is self-contained: no remote references, no dynamic impor
   const html = await readFile('dist/index.html', 'utf8');
   assert.ok(html.includes('<canvas'), 'artifact must contain the canvas shell');
   assert.ok(html.includes('<script>'), 'bundle must be inlined');
+  assert.ok(html.includes('data:image/svg+xml;base64,'), 'favicon must be embedded');
+  assert.ok(!html.includes('./favicon.svg'), 'no external favicon reference may survive');
   assert.ok(!html.includes('./dist/main.js'), 'no external script reference may survive');
   // Nothing in the markup may point outside the artifact.
   assert.ok(!/<(script|link|img|a)\s[^>]*https?:\/\//i.test(html), 'no markup references a remote URL');
