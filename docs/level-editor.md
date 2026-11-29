@@ -1,4 +1,4 @@
-# Level editor (M23, reorganized in M24, tool modes and settle in M26)
+# Level editor (M23, reorganized in M24, tool modes and settle in M26, selection/camera in M28)
 
 An in-app editor for building a stage out of the existing blocks. It is not a second level
 format: a draft expands through `src/levels/pieces.ts` into a `LevelDef`, which goes through the
@@ -7,26 +7,68 @@ same loader, validation, and physics a shipped stage uses (docs/level-format.md)
 ## Opening it
 
 - Press `E`, or the **edit** button in the HUD.
-- `E` or `Escape` again closes it and hands the pointer back to aiming.
+- `Enter`, or the **close and play** button in the Draft section, closes it and hands the pointer back
+  to aiming. `Escape` no longer closes the panel — it switches to the **select** tool, so a key pressed
+  in the middle of arranging something does not throw the work away.
 
 While the panel is open the stage is **held**: the game loop is stopped and every preview loads
 without the settle warmup (docs/adr.md D46), so nothing falls, topples, or knocks a neighbour over
 while you are arranging it. Aiming is suspended; the round is previewed live through
 `game.loadLevel()`, so what you see is the arrangement you authored.
 
-A press on the stage does whatever the **active tool** says — place, move, resize, or delete. The
-Tool section names the mode and the canvas cursor shows it, so a press is never a guess about what
-you meant.
+A press on the stage does whatever the **active tool** says — select, place, move, resize, delete,
+or duplicate. The Tool section names the mode and the tinted pointer dot shows it, so a press is never
+a guess about what you meant.
 
 | tool | key | a press on the stage does |
 | --- | --- | --- |
+| select | `Escape` | presses toggle pieces in and out of the selection (Shift adds); a press on empty stage clears it. Nothing is placed |
 | place | `q` | puts the armed piece down at the pressed point (an existing piece is not grabbed) |
-| move | `v` | grabs the piece under the pointer; holding and moving drags it, release commits one undo step |
-| resize | `g` | a press **on an edge line** of a piece drags that edge; a press in the middle only selects |
-| delete | `x` | removes the piece under the pointer |
+| move | `v` | grabs the piece under the pointer; holding and moving drags it — **every selected piece moves by the same offset** — release commits one undo step |
+| resize | `g` | a press **on an edge square** of a piece drags that edge; the same amount is added to every other selected piece; a press in the middle only selects |
+| delete | `x` | removes the piece under the pointer, or the whole selection if there is one |
+| duplicate | `c` | copies the selection onto the pressed point, keeping the offsets between pieces; the copies become the selection |
 
 Picking a piece from the palette arms it **and** switches to place mode. Closing the panel resumes
 the loop and runs the settle window, so leaving the editor plays a settled stage.
+
+## Selecting several pieces at once
+
+Selection is a **set**, not one piece (`selectedIds` in `src/ui/editor.ts`):
+
+- a press in select mode toggles one piece;
+- **Shift+press** adds or removes a piece without dropping the rest;
+- **Ctrl+A** takes every piece in the draft;
+- a press on empty stage in select mode clears the selection.
+
+The group gestures follow from that set: a move drag translates every selected piece by the same
+offset (`translatePieces`), a resize drag adds the dragged amount to each piece's own dimension
+along the dragged axis (`resizeByDelta`, measured from the piece you grabbed), and delete removes
+them all. A drag is measured against the draft as it was when the press happened, so repeated
+pointer moves land the group at one place instead of stacking every delta.
+
+**Duplicate** (`c`, or the copy button in the popup) puts a copy of each selected piece at the pressed
+point, preserving the offsets between them around the group's mean anchor; the copies are the new
+selection, so you can immediately move or resize the copy. Copying carries the piece's size, material,
+and angle.
+
+The controls for the selection live in a **popup** at the top right (`.editor-selection`), not in the
+main panel. It appears only while something is selected, takes only the height its content needs, and
+does not scroll — those controls are never pushed out of view. With one piece it shows that piece's own
+fields; with several it shows the shared gestures (nudge pad, resize, copy, delete) and a count. The
+main panel keeps its exact layout at all times, so buttons you use often do not move when a selection
+changes.
+
+## Moving the view while editing
+
+The editor stops the loop, so the camera needs its own input path (`src/main.ts`):
+
+- **scroll wheel** zooms the view and repaints immediately;
+- **middle button** (button 1) or **right button** drag pans the view; a pan press never edits a piece,
+  and the browser's autoscroll and context menu are suppressed for it.
+
+Zoom and pan change only the view. They do not touch the draft, and a piece is still grabbed by its
+own drawn shape, so a press means the same thing at any zoom.
 
 ## Where a piece sits
 
@@ -64,8 +106,10 @@ positions back). Sizes and angles are untouched — gravity changes where a piec
 
 ## Resizing by dragging an edge
 
-In resize mode a press within 18 units of an edge of a piece's footprint grabs that edge, and
-dragging it changes the piece's own size field, clamped to the same min/max the steppers use:
+In resize mode a press within reach of an edge square of a piece grabs that edge, and dragging it
+changes the piece's own size field, clamped to the per-kind limits below. The press that grabs is the
+square you can see, and the drag is read in the **piece's own frame**, so a turned piece resizes along
+its own axes rather than the screen's:
 
 | piece | dragging an edge changes |
 | --- | --- |
@@ -73,17 +117,34 @@ dragging it changes the piece's own size field, clamped to the same min/max the 
 | ball, bird | radius — the drag distance from the anchor |
 | stack, shelter, tower, beam, bridge, barrier wall | the shape grows by **how far the edge moved**, about its centre; the base line does not move |
 
-A turned piece refuses a resize: its footprint is a projection of a tilted shape, so an edge drag
-would not mean what it looks like. Press `,` or `.` to bring the angle back to 0° first.
+### Size limits
+
+The limits are wide enough to build a real stage out of single pieces, and every field stays positive
+so physics stays valid (`SIZE_MIN` is the shared floor in `src/levels/draft.ts`):
+
+| field | min | max |
+| --- | --- | --- |
+| block width / height | 4 | 600 |
+| ball, bird radius | 4 | 200 |
+| stack / tower count | 1 | 12 | block height 4..200 |
+| shelter column width | 4 | 120 | lintel 4..240, roof 16..320, screen 10..240 |
+| beam length | 20 | 900 | leg height 20..400 |
+| bridge deck length (span) | 60 | 2400 | deck thickness 8..120, pier height 20..400 |
+| wall width / height | 10 | 1600 | course height 8..200 |
+| platform width / height | 20 | 2400 |
+| scenery width / height | 20 | 1600 |
+
+Both steppers and edge drags reach the limits; the drag path is what makes a 600-wide block or a
+long bridge deck practical, since typing a value into a field is slow.
 
 ## What the stage shows about the edit
 
 The panel cannot mark anything on the stage, so M27 adds a thin overlay layer
 (`src/ui/editorOverlay.ts`) drawn after the world and before the HUD:
 
-- an **outline** around the selected piece, in the active tool's tint, sized to the piece as drawn;
-- **handle squares** on each of the selected piece's own edges in resize mode — the press that
-  grabs is the square you can see;
+- an **outline** around every selected piece, in the active tool's tint, sized to the piece as drawn;
+- **handle squares** on each edge of the selected pieces in resize mode — the press that grabs is the
+  square you can see;
 - a **pointer dot** in the tool's tint, so the cursor is visible on the dark stage.
 
 The cursor itself stays a plain arrow for every tool: exotic CSS cursors (`copy`, `nesw-resize`) were
@@ -123,23 +184,26 @@ reach.
 A new draft starts with the ground and the launcher's plinth, so the first thing a blank stage
 needs is a bird and some structure.
 
-## Editing a piece
+## Editing pieces
 
-The selected piece gets its own section, grouped into **arrows**, **Size & material**, **Placement**,
-and **Turn**, and it scrolls inside a fixed height so the panel never reshuffles under you:
+The popup holds the controls for the selection. With one piece it is grouped into **arrows**,
+**Size & material**, **Placement**, and **Turn**:
 
 - **Drag it** on the stage, in move mode. A held press grabs the piece and the pointer moves it;
   one drag is one undo step.
 - **Arrows** — a d-pad, so they read as directions: `↑` lifts 10 units (how you stack a piece on
-  another), `←`/`→` nudge sideways (`[ ]`), `↓` lowers it.
+  another), `←`/`→` nudge sideways (`[ ]`), `↓` lowers it. With several pieces selected every nudge
+  moves the whole group.
 - **Size & material** — `label − +` rows: one button pair per parameter, the label naming the value
-  it changes (width, height, counts, material).
+  it changes (width, height, counts, material). With several pieces selected a `− +` row applies the
+  same amount to each piece's own field.
 - **Placement**: `centre height` / `base height` / `perch height`, and `rotate` for turnable kinds.
 - **Turn** — `⟲ ⟳` step 15° (`,` `.`), `Shift+, Shift+.` quarter-turn 90°, `⊥ straighten`.
-- **Delete** lives in a separate section below everything else, so a selection never pushes the
-  launcher or report down.
-- `[` and `]` nudge sideways; `d` deletes; `u` or `Ctrl+Z` undoes (20 deep); `Enter` closes and
-  plays; `s` settles.
+- **Copy** duplicates the selection onto the pointer; **delete** removes it. Delete also sits in the
+  main panel's own section below everything else, so a selection never pushes the launcher or report
+  down.
+- `[` and `]` nudge sideways; `d` deletes; `u` or `Ctrl+Z` undoes (20 deep); `Escape` selects; `Enter`
+  closes and plays; `s` settles; `q v g x c` pick the tools.
 
 **Angles are degrees in the level format, radians in physics.** The loader converts
 (`src/levels/index.ts`). Before M27 the conversion was missing, so a bar typed at 15° reached
@@ -171,13 +235,16 @@ legal.
 ## Where the code lives
 
 - `src/levels/draft.ts` — the model: pieces, anchors, per-kind fields, expansion (lift + rotate
-  about the anchor), footprints, `movePiece`, `grabEdge`/`resizePiece`, `clampToDraft`,
-  `pieceBodyMap`/`settleDraft`, validation, JSON round-trip. Testable headless (`tests/draft.test.ts`).
+  about the anchor), footprints, `movePiece`, `grabEdge`/`resizePiece`, `edgeDelta`/`resizeByDelta`,
+  `translatePieces`/`duplicatePieces` (group gestures), `pieceLocalPoint` (hit-testing in a turned
+  piece's own frame), `clampToDraft`, `pieceBodyMap`/`settleDraft`, validation, JSON round-trip.
+  Testable headless (`tests/draft.test.ts`).
 - `src/ui/editor.ts` — the DOM panel, grouped into labelled sections with tooltips. It owns no
   simulation and no level data; its only route to the game is `onPreview(def)` →
   `game.loadLevel(loadLevel(def))` (`tests/editor.test.ts` drives it with a fake DOM). Previews
   during a drag are throttled so a 60 Hz pointer stream does not rebuild the world every frame.
 - `src/main.ts` — wiring: the `E` key, the HUD button, the stopped loop while editing, pointer
-  routing while open (the tool decides what a press does), preview loads with `{ settle: false }`,
-  `onSettle` (run the warmup and read the live positions back), resume + settle on close, the cursor
-  per tool, and the `window.__editor` seam the browser test uses.
+  routing while open (the tool decides what a press does, and button 1/2 route to a camera pan),
+  preview loads with `{ settle: false }`, `onSettle` (run the warmup and read the live positions back),
+  resume + settle on close, wheel zoom and pan repaints while the loop is stopped, the tinted cursor
+  dot per tool, and the `window.__editor` seam the browser test uses.

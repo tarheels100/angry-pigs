@@ -11,8 +11,9 @@ import type { Vec2 } from '../core/types.ts';
  * the canvas or passes over the HUD keeps producing events.
  */
 export interface PointerSource {
-  /** Canvas-space position in CSS pixels, before camera mapping. */
-  onDown(handler: (canvasPoint: Vec2) => void): () => void;
+  /** Canvas-space position in CSS pixels, before camera mapping. `button` is the PointerEvent
+   * button index (0 left, 1 middle, 2 right), so a caller can route a pan press separately (M28). */
+  onDown(handler: (canvasPoint: Vec2, button: number) => void): () => void;
   /** Only fires while a button is held, i.e. during a drag. */
   onMove(handler: (canvasPoint: Vec2) => void): () => void;
   onUp(handler: (canvasPoint: Vec2) => void): () => void;
@@ -27,7 +28,7 @@ export interface PointerSource {
 type Gesture = 'down' | 'move' | 'up' | 'cancel';
 
 export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
-  const handlers: Record<Gesture, Array<(p: Vec2) => void>> = { down: [], move: [], up: [], cancel: [] };
+  const handlers: Record<Gesture, Array<(p: Vec2, button: number) => void>> = { down: [], move: [], up: [], cancel: [] };
   let activePointer: number | null = null;
 
   function point(e: PointerEvent): Vec2 {
@@ -36,11 +37,11 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
-  function fire(gesture: Gesture, p: Vec2) {
+  function fire(gesture: Gesture, p: Vec2, button: number): void {
     // Handler failures must not leave the gesture half-open.
     for (const handler of handlers[gesture]) {
       try {
-        handler(p);
+        handler(p, button);
       } catch (error) {
         console.error(`pointer ${gesture} handler failed:`, error);
       }
@@ -76,7 +77,7 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       type: 'pointerdown',
       handler: (e) => {
         capture(e as PointerEvent);
-        fire('down', point(e as PointerEvent));
+        fire('down', point(e as PointerEvent), (e as PointerEvent).button);
       },
     },
     {
@@ -84,7 +85,7 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       handler: (e) => {
         // Hovering must not aim; only the held pointer counts as a drag.
         if (!own(e as PointerEvent)) return;
-        fire('move', point(e as PointerEvent));
+        fire('move', point(e as PointerEvent), (e as PointerEvent).button);
       },
     },
     {
@@ -92,7 +93,7 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       handler: (e) => {
         if (!own(e as PointerEvent)) return;
         release();
-        fire('up', point(e as PointerEvent));
+        fire('up', point(e as PointerEvent), (e as PointerEvent).button);
       },
     },
     {
@@ -100,14 +101,14 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       handler: (e) => {
         if (!own(e as PointerEvent)) return;
         release();
-        fire('cancel', point(e as PointerEvent));
+        fire('cancel', point(e as PointerEvent), (e as PointerEvent).button);
       },
     },
   ];
 
   for (const { type, handler } of internal) canvas.addEventListener(type, handler);
 
-  function subscribe(gesture: Gesture, handler: (p: Vec2) => void): () => void {
+  function subscribe(gesture: Gesture, handler: (p: Vec2, button: number) => void): () => void {
     handlers[gesture].push(handler);
     return () => {
       handlers[gesture] = handlers[gesture].filter((h) => h !== handler);

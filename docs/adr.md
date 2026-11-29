@@ -692,3 +692,43 @@ Consequence: turning does what the UI says, settle lays a turned bar flat (measu
 at 4° rests at 3.6°), hitboxes match what is drawn, rotated pieces resize, and `window.__editor`
 gained `overlay()`. Browser test 35 asserts the outline and handles are actually painted, that a
 painted handle is the draggable one, and that `Ctrl+Z` undoes a quarter turn.
+
+## D48 (M28) — selection is a set; its controls float in a popup; `Escape` is a tool key, not a close key
+
+Four asks came in at once: bigger size limits, select/duplicate tools, selection controls that do not
+move the panel, and camera control while editing. They share one cause — the editor was built around
+*one* selected piece and around the panel being the only UI.
+
+- **Selection is a set.** `selectedIds: string[]` replaces `selectedId`. Shift+press toggles a piece,
+  `Ctrl+A` takes the whole draft, a press on empty stage in select mode clears it. Group gestures come
+  from the set: `translatePieces` (same offset for all), `resizeByDelta` (the same amount added to each
+  piece's own field, measured from the piece you grabbed), `duplicatePieces` (copies at the pointer,
+  preserving offsets around the group's mean anchor), and delete removing all of them.
+- **A drag is absolute, not incremental.** The gesture records the draft it started from
+  (`dragSnapshot`) and each pointer move rebuilds from that snapshot. Before this, every move event
+  added its own delta to the current position, so a drag overshot by the sum of the deltas — a piece
+  pressed at y=780 and dragged to y=600 ended at y=330. This is also what makes a group drag
+  idempotent.
+- **`Escape` selects; closing is deliberate.** `Escape` switches to the select tool instead of closing,
+  so a key pressed mid-arrangement cannot throw the work away. `Enter` and the **close and play** button
+  in the Draft section are the way out. The select tool places nothing: a press on empty stage clears
+  the selection rather than dropping a piece there.
+- **Selection controls live in a popup, not the panel.** `.editor-selection` is a separate element
+  appended next to the panel, absolutely anchored to the top right, auto-height, and never scrolling
+  (`max-height: none; overflow: visible`, overriding the base panel). It renders only when the selection
+  is non-empty. The main panel's children are fixed, so the launcher, ammo, and report buttons never
+  shift when a selection changes — the M27 fix of splitting conditional buttons was not enough, because
+  the conditional block still sat inside the scrolling panel.
+- **The camera needs its own input path while the loop is stopped.** `PointerSource` now reports the
+  button index, and `src/main.ts` routes button 1 (middle) and button 2 (right) to a view pan when the
+  editor is open; both suppress the browser's autoscroll and context menu. The wheel zooms and triggers
+  an explicit repaint, since nothing else draws a frame while editing. A pan press never edits a piece.
+- **Size limits widened.** `SIZE_MIN = 4`; block 600, beam 900, bridge span 2400, wall and scenery 1600,
+  platform 2400 (`src/levels/draft.ts`). Fields stay positive, so an expanded body is never degenerate;
+  `clampToDraft` keeps the piece inside the stage bounds. The limits are reached by edge dragging as
+  well as by the steppers.
+
+Consequence: a stage can be built by dragging a group rather than one piece at a time, a big piece is
+reachable, and the panel stops rearranging under the user. Gates: 224 headless tests, 36 browser tests
+(new test 36 asserts multi-select, group move/resize, duplicate offsets, popup fit, pan, wheel zoom),
+144 determinism combos with 0 mismatches. See `docs/pushes/M28-editor-selection-and-camera.md`.

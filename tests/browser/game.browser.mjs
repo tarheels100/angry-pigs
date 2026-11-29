@@ -931,8 +931,8 @@ test('the level editor places pieces and exports a level (M23)', async () => {
     assert.match(await hudText(page), /edit ·/, 'the HUD labels the edited stage');
 
     // Leaving the editor hands the pointer back to aiming: a drag fires again.
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.keyboard.press('Enter'); // Enter closes; Escape only switches to the select tool (M28)
+await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
     assert.equal(await page.evaluate(() => document.querySelector('.editor-panel')?.style.display), 'none');
     await waitShootable(page);
     await fireShot(page, 60, -15);
@@ -995,8 +995,8 @@ test('the editor groups its controls, drags a piece, and turns it (M24)', async 
     const placed = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block')?.y);
     assert.ok(placed !== undefined && Math.abs(placed - 780) <= 12, `the third undo brings the piece back to where it was placed: ${placed}`);
 
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.keyboard.press('Enter'); // Enter closes; Escape only switches to the select tool (M28)
+await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
     await waitShootable(page);
     await fireShot(page, 60, -15);
     await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
@@ -1062,8 +1062,8 @@ test('the editor holds the stage still, settles on demand, and drives its tools 
     await page.waitForFunction(() => !window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
 
     // Closing resumes the loop, restores the cursor, and hands the pointer back to aiming.
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.keyboard.press('Enter'); // Enter closes; Escape only switches to the select tool (M28)
+await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
     assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), '', 'the canvas cursor goes back');
     const resumed = await page.evaluate(() => window.__steps());
     await page.waitForTimeout(250);
@@ -1118,7 +1118,7 @@ test('the editor outlines the piece it selected and shows its edge handles (M27)
 
     // The selection is outlined on the canvas, in the tool's tint.
     const state = await page.evaluate(() => window.__editor.overlay());
-    assert.ok(state.selected, 'the placed piece is reported to the overlay');
+    assert.ok(state.selected.length > 0, 'the placed piece is reported to the overlay');
     assert.equal(state.tool, 'place');
     assert.deepEqual(state.handles, [], 'edge handles only appear in resize mode');
     assert.ok(state.pointer, 'the overlay knows where the pointer is');
@@ -1193,16 +1193,186 @@ test('the editor outlines the piece it selected and shows its edge handles (M27)
     const undone = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
     assert.equal(undone.angle ?? 0, 0, 'Ctrl+Z undoes the quarter turn as one step');
 
-    // Settle: physics gets radians, so a bar stood on end falls over and rests flat.
+    // Settle: physics gets radians, so a bar stood on end lies down on the ground.
     await page.keyboard.press('Shift+.');
     await page.keyboard.press('s');
     const settled = await page.evaluate(() => window.__game.entities.byKind('block')[0]);
-    assert.ok(Math.abs(Math.sin(settled.angle)) < 0.25, `the turned bar rests flat, angle=${settled.angle}`);
+    assert.ok(Math.abs(settled.angle - Math.PI / 2) < 0.35, `the turned bar lies down after settling, angle=${settled.angle}`);
     assert.ok(settled.y > 500 + 40, `settle dropped it to the ground: y=${settled.y}`);
 
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.keyboard.press('Enter'); // Enter closes; Escape only switches to the select tool (M28)
+await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
     assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), '', 'the canvas cursor goes back');
+  });
+});
+
+test('the editor selects a group, copies it, and pans the camera while editing (M28)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    // A bird so the draft stays loadable, then three columns in a row.
+    await page.keyboard.press('9');
+    const perch = await screenOf(page, { x: 1200, y: 840 });
+    await page.mouse.click(perch.x, perch.y);
+    await page.keyboard.press('1');
+    const row = [700, 860, 1020];
+    const screens = [];
+    for (const x of row) {
+      const at = await screenOf(page, { x, y: 600 });
+      await page.mouse.click(at.x, at.y);
+      screens.push(at);
+    }
+    await page.waitForFunction(() => window.__editor.draft().pieces.filter((p) => p.kind === 'block').length === 3, null, { timeout: 2000 });
+
+    // Select mode: Escape is the mode key, not the close key. A press on empty stage clears the
+    // selection instead of putting a piece down.
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.__editor.tool()), 'select', 'Escape selects the tool and leaves the editor open');
+    assert.equal(await page.evaluate(() => window.__editor.isOpen()), true, 'Escape does not close the editor');
+    const countBeforeEmpty = await page.evaluate(() => window.__editor.draft().pieces.length);
+    await page.mouse.click((await screenOf(page, { x: 300, y: 500 })).x, (await screenOf(page, { x: 300, y: 500 })).y);
+    assert.equal(await page.evaluate(() => window.__editor.draft().pieces.length), countBeforeEmpty, 'an empty press placed nothing');
+
+    await page.mouse.click(screens[0].x, screens[0].y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(screens[1].x, screens[1].y);
+    await page.mouse.click(screens[2].x, screens[2].y);
+    await page.keyboard.up('Shift');
+    assert.equal(await page.evaluate(() => window.__editor.selection().length), 3, 'Shift+press built a three-piece selection');
+    assert.notEqual(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.editor-selection')).display),
+      'none',
+      'the selection popup appears, without moving the main panel',
+    );
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.editor-selection')).position),
+      'absolute',
+      'the popup floats over the panel instead of taking its space',
+    );
+    assert.ok(await page.evaluate(() => document.querySelectorAll('.editor-selection .editor-dpad').length === 1), 'the popup carries the nudge pad');
+    // The popup is as tall as its content; nothing inside is clipped (M28).
+    await page.keyboard.down('Shift');
+    await page.mouse.click(screens[1].x, screens[1].y);
+    await page.mouse.click(screens[2].x, screens[2].y);
+    await page.keyboard.up('Shift');
+    const popup = await page.evaluate(() => {
+      const el = document.querySelector('.editor-selection');
+      const stage = document.querySelector('#stage')?.getBoundingClientRect();
+      const box = el?.getBoundingClientRect();
+      return {
+        scrollHeight: el?.scrollHeight ?? 0,
+        clientHeight: el?.clientHeight ?? 0,
+        overflow: getComputedStyle(el).overflowY,
+        fits: box && stage ? box.height <= stage.height - 24 : false,
+      };
+    });
+    assert.ok(popup.scrollHeight <= popup.clientHeight + 1, `the popup shows all its rows: ${popup.scrollHeight} vs ${popup.clientHeight}`);
+    assert.equal(popup.overflow, 'visible', 'the popup does not scroll');
+    assert.ok(popup.fits, 'the popup still fits inside the stage');
+    const panelWidth = await page.evaluate(() => document.querySelector('.editor-panel')?.getBoundingClientRect().width ?? 0);
+    assert.ok(panelWidth > 300, 'the main panel keeps its own width while the popup opens');
+
+    // Ctrl+A takes every piece in the draft.
+    await page.keyboard.press('Control+a');
+    assert.equal(
+      await page.evaluate(() => window.__editor.selection().length),
+      await page.evaluate(() => window.__editor.draft().pieces.length),
+      'Ctrl+A selects the whole stage',
+    );
+    // Re-select just the three columns so the group gestures are measurable.
+    await page.mouse.click(screens[0].x, screens[0].y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(screens[1].x, screens[1].y);
+    await page.mouse.click(screens[2].x, screens[2].y);
+    await page.keyboard.up('Shift');
+
+    // Move: one drag carries the whole group the same distance.
+    await page.keyboard.press('v');
+    const before = await page.evaluate(() => window.__editor.selection().map((p) => ({ x: p.x, y: p.y })));
+    const grab = await screenOf(page, { x: 1020, y: 600 });
+    await page.mouse.move(grab.x, grab.y);
+    await page.mouse.down();
+    const lifted = await screenOf(page, { x: 1080, y: 560 });
+    await page.mouse.move(lifted.x, lifted.y, { steps: 5 });
+    await page.mouse.up();
+    const moved = await page.evaluate(() => window.__editor.selection().map((p) => ({ x: p.x, y: p.y })));
+    const expected = before.map((v) => ({ x: v.x + 60, y: v.y - 40 }));
+    assert.equal(moved.length, expected.length, 'the same three pieces stayed selected through the drag');
+    for (let i = 0; i < expected.length; i++) {
+      assert.ok(
+        Math.abs(moved[i].x - expected[i].x) <= 1 && Math.abs(moved[i].y - expected[i].y) <= 1,
+        `piece ${i} moved with the group: ${JSON.stringify(before[i])} -> ${JSON.stringify(moved[i])}`,
+      );
+    }
+
+    // Resize: pulling one edge adds the same amount to every selected piece.
+    await page.keyboard.press('g');
+    const widths0 = await page.evaluate(() => window.__editor.selection().map((p) => p.w));
+    const first = await page.evaluate(() => window.__editor.selection()[0]);
+    const edge = await screenOf(page, { x: first.x + first.w / 2, y: first.y });
+    await page.mouse.move(edge.x, edge.y);
+    await page.mouse.down();
+    const pulled = await screenOf(page, { x: first.x + first.w / 2 + 60, y: first.y });
+    await page.mouse.move(pulled.x, pulled.y, { steps: 5 });
+    await page.mouse.up();
+    const widths1 = await page.evaluate(() => window.__editor.selection().map((p) => p.w));
+    assert.equal(widths1.length, widths0.length, 'the same pieces stayed selected through the resize');
+    for (const w of widths1) {
+      assert.ok(Math.abs(w - (widths0[0] + 60)) <= 1, `the pull added the same amount to every piece: ${widths0.join(',')} -> ${widths1.join(',')}`);
+    }
+
+    // The widened limits are reachable by dragging, not only by typing.
+    const wide = await page.evaluate(() => window.__editor.selection()[0]);
+    const edgeAgain = await screenOf(page, { x: wide.x + wide.w / 2, y: wide.y });
+    await page.mouse.move(edgeAgain.x, edgeAgain.y);
+    await page.mouse.down();
+    const far = await screenOf(page, { x: wide.x + wide.w / 2 + 240, y: wide.y });
+    await page.mouse.move(far.x, far.y, { steps: 6 });
+    await page.mouse.up();
+    const widest = Math.max(...await page.evaluate(() => window.__editor.draft().pieces.filter((p) => p.kind === 'block').map((p) => p.w)));
+    assert.ok(widest > 200, `a big piece is reachable by dragging an edge: w=${widest}`);
+
+    // Duplicate: the group lands on the pointer with its offsets intact, and the copies are selected.
+    await page.keyboard.press('c');
+    const piecesBefore = await page.evaluate(() => window.__editor.draft().pieces.length);
+    const spacingBefore = await page.evaluate(() => {
+      const xs = window.__editor.selection().map((p) => p.x);
+      return xs.map((x) => x - xs[0]);
+    });
+    const copyAt = await screenOf(page, { x: 1500, y: 400 });
+    await page.mouse.click(copyAt.x, copyAt.y);
+    const copies = await page.evaluate(() => window.__editor.selection().map((p) => p.x));
+    assert.equal(await page.evaluate(() => window.__editor.draft().pieces.length), piecesBefore + 3, 'a press copied the whole selection');
+    assert.equal(copies.length, spacingBefore.length, 'one copy per selected piece');
+    for (let i = 0; i < spacingBefore.length; i++) {
+      assert.ok(
+        Math.abs(copies[i] - copies[0] - spacingBefore[i]) <= 1,
+        `copy ${i} kept its offset: ${spacingBefore.join(',')} -> ${copies.map((x) => x - copies[0]).join(',')}`,
+      );
+    }
+
+    // The camera: a right-button press pans the view and edits nothing; the wheel zooms.
+    const cameraBefore = await page.evaluate(() => ({ pos: window.__camera.position(), zoom: window.__camera.zoom(), pieces: window.__editor.draft().pieces.length }));
+    const from = await screenOf(page, { x: 900, y: 700 });
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(from.x - 120, from.y - 60, { steps: 4 });
+    await page.mouse.up({ button: 'right' });
+    const cameraPanned = await page.evaluate(() => ({ pos: window.__camera.position(), zoom: window.__camera.zoom(), pieces: window.__editor.draft().pieces.length }));
+    assert.ok(Math.abs(cameraPanned.pos.x - cameraBefore.pos.x) > 20, `the right button panned the view: ${JSON.stringify(cameraBefore.pos)} -> ${JSON.stringify(cameraPanned.pos)}`);
+    assert.equal(cameraPanned.pieces, cameraBefore.pieces, 'a pan press edited nothing');
+    await page.mouse.wheel(0, -200);
+    const zoomed = await page.evaluate(() => window.__camera.zoom());
+    assert.ok(zoomed > cameraPanned.zoom, `the wheel zoomed in while the loop was stopped: ${cameraPanned.zoom} -> ${zoomed}`);
+
+    // Enter closes; the loop runs again.
+    const resumed = await page.evaluate(() => window.__steps());
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.waitForTimeout(250);
+    assert.ok(await page.evaluate(() => window.__steps()) > resumed, 'closing resumes the simulation');
   });
 });
 

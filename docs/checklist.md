@@ -387,3 +387,35 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
       ≥ 24px and unclipped in the browser test), and editor presses undo the renderer's shake offset
       so the grab lands on the painted handle rather than up to 9px left of the cursor.
 - [ ] Sound design still needs a human ear (M25); the editor's feel has now had one pass.
+
+## M28 — group selection, duplicate, selection popup, camera while editing (D48)
+
+- [x] Size limits widened in `src/levels/draft.ts`: `SIZE_MIN = 4`; block width/height to 600, beam
+      length 900, bridge span 2400, wall and scenery 1600, platform 2400. Fields stay positive, so an
+      expanded body is never degenerate. Measured in `tests/editor.test.ts` and browser test 36: a
+      block dragged past 200 wide, stepper reaching 600.
+- [x] Selection is a set: select tool (`Escape`), Shift+press toggles a piece, `Ctrl+A` takes the whole
+      draft, a press on empty stage clears it and places nothing.
+- [x] Group gestures: move drags every selected piece by the same offset (`translatePieces`), resize
+      adds the dragged amount to each piece's own field (`resizeByDelta`), delete removes the whole
+      selection. Measured in browser test 36: three columns moved +60/−40 together, one edge pull
+      added 60 to all three widths.
+- [x] Drag is measured from the press-time draft (`dragSnapshot`), not accumulated. Before the fix a
+      piece pressed at y=780 and dragged to y=600 landed at y=330 (the deltas stacked); it now lands
+      at 600.
+- [x] Duplicate tool (`c`) and popup copy button: copies the selection onto the pointer keeping the
+      offsets around the group's mean anchor, and the copies become the selection. Sizes, materials and
+      angles carry.
+- [x] Selection controls moved to the `.editor-selection` popup: top right, auto height, no scroll,
+      shown only when the selection is non-empty. Asserted in the browser: `overflow: visible`,
+      `scrollHeight <= clientHeight`, fits inside the stage, and the main panel's width and button
+      positions do not change.
+- [x] `Escape` switches to select instead of closing; `Enter` and the **close and play** button close.
+      The four existing editor browser tests moved to `Enter`.
+- [x] Camera while editing: wheel zoom repaints immediately (loop stopped); middle (button 1) and right
+      (button 2) drag pan the view, with autoscroll and the context menu suppressed. A pan press does
+      not edit the draft. Measured: pan moved the camera > 20 units with the piece count unchanged,
+      wheel raised zoom.
+- [x] Overlay outlines every selected piece, not one.
+- [x] Gates: `npm run check` green (224 headless tests), `npm run test:browser` 36/36, `npm run
+      check:determinism` 144 combos / 0 mismatches.

@@ -127,6 +127,23 @@
       text-align: left;
     }
     .editor-panel button:hover { background: rgba(110, 243, 255, 0.12); }
+    /* M28: the selected-piece controls live in their own popup at the top right, shown only while
+     * something is selected. It takes only the vertical space its content needs, so those controls
+     * are never scrolled out of view and never move the main panel while you work.
+     * `left: auto` overrides the panel's left anchoring. */
+    .editor-selection {
+      top: 12px;
+      right: 10px;
+      left: auto;
+      z-index: 3;
+      width: 292px;
+      /* Auto height: the popup is as tall as its content needs, and never scrolls (M28).
+         Overrides the base panel's `overflow: auto` and its max-height cap. */
+      max-height: none;
+      overflow: visible;
+      background: rgba(8, 14, 20, 0.94);
+      border-color: rgba(214, 59, 59, 0.55);
+    }
     .editor-arm.is-active, .editor-tool.is-active, .editor-piece.is-selected { background: rgba(110, 243, 255, 0.18); border-color: #6ef3ff; }
     /* The tool row is the mode indicator; the active one is lit, so a press is not a guess. */
     .editor-tool { min-width: 74px; }

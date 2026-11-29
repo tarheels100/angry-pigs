@@ -147,11 +147,54 @@ describe('level editor UI (M23)', () => {
     editor.open();
     assert.equal(panel.style.display, 'flex');
     assert.equal(editor.isOpen(), true);
+    // Escape used to leave the editor, which lost work in progress. It is the select tool now,
+    // and leaving is a button (M28).
     assert.ok(editor.key('Escape'));
+    assert.equal(editor.tool(), 'select');
+    assert.equal(editor.isOpen(), true, 'Escape does not close the editor');
+    assert.ok(editor.key('Enter'));
     assert.equal(editor.isOpen(), false);
     assert.equal(panel.style.display, 'none');
     assert.equal(closes(), 1, 'closing hands control back to the game');
     assert.ok(messages.length > 0, 'the HUD gets a message');
+  });
+
+  test('the selection popup shows only while something is selected (M28)', () => {
+    const { editor, mount } = makeEditor();
+    editor.open();
+    const popup = mount.children[1]!;
+    assert.equal(popup.style.display, 'none', 'no selection means no popup');
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    assert.equal(popup.style.display, 'block');
+    assert.match(collect(popup, 'editor-selected')[0]!.textContent, /block/i, 'the popup names the selected piece');
+    // The per-piece controls are inside the popup, not buried in the scrolling panel.
+    assert.ok(collect(popup, 'editor-step').length > 6, 'nudge pad, fields, rotation, copy, delete');
+    editor.setTool('select');
+    editor.pointerDown({ x: 2000, y: 600 });
+    assert.equal(popup.style.display, 'none', 'an empty selection hides the popup again');
+  });
+
+  test('the size limits are wide enough to build with (M28)', () => {
+    const { editor, mount } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.setTool('resize');
+    editor.pointerDown({ x: 313, y: 140 });
+    editor.pointerMove({ x: 500, y: 140 });
+    editor.pointerUp();
+    assert.equal((editor.selection()[0] as BlockPiece).w, 215, 'the dragged edge landed on the pointer');
+    editor.pointerDown({ x: 392, y: 205 });
+    editor.pointerMove({ x: 392, y: 235 });
+    editor.pointerUp();
+    assert.equal((editor.selection()[0] as BlockPiece).h, 160, 'the pulled edge followed the pointer');
+    // The stepper can reach the same ceiling the drag can.
+    editor.setTool('select');
+    editor.pointerDown({ x: 300, y: 140 });
+    const widthRow = fieldRow(mount, 'width')!;
+    for (let i = 0; i < 80; i++) widthRow.children[2]!.click();
+    assert.equal((editor.selection()[0] as BlockPiece).w, 600);
   });
 
   test('a press in place mode puts the armed piece down and previews the level', () => {
@@ -169,6 +212,7 @@ describe('level editor UI (M23)', () => {
   test('place mode stacks on top of an existing piece rather than selecting it', () => {
     const { editor, mount } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 900, y: 800 }); // a column, armed by default
     editor.pointerUp();
     const before = editor.draft().pieces.length;
@@ -182,6 +226,7 @@ describe('level editor UI (M23)', () => {
   test('the move tool grabs an existing piece and never places one', () => {
     const { editor, mount, messages } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 900, y: 800 });
     editor.pointerUp();
     assert.ok(editor.key('v'));
@@ -230,7 +275,9 @@ describe('level editor UI (M23)', () => {
     editor.pointerDown({ x: 1100, y: 790 });
     editor.pointerMove({ x: 1100, y: 600 });
     editor.pointerUp();
-    assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'stack')!).y, 600);
+    // The press keeps its grab offset: the press was 10 above the base line, so the pile lands at
+    // 610 rather than snapping its anchor to the pointer.
+    assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'stack')!).y, 610);
     assert.ok(editor.key('u'));
     assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'stack')!).y, 800, 'the whole drag reverted');
   });
@@ -302,9 +349,9 @@ describe('level editor UI (M23)', () => {
     editor.pointerDown({ x: anchor.x + piece.w / 2 + 6, y: anchor.y });
     assert.match(lastMessage(messages), /dragging the right edge/, 'a press on the handle square starts a resize');
     editor.pointerUp();
-    assert.ok(editor.overlay().selected, 'the piece stays selected after the resize');
+    assert.ok(editor.overlay().selected.length > 0, 'the piece stays selected after the resize');
     const panel = mount.children[0]!;
-    assert.equal(collect(panel, 'editor-dpad').length, 1, 'the arrow buttons are a d-pad, not a scattered row');
+    assert.equal(collect(mount, 'editor-dpad').length, 1, 'the arrow buttons are a d-pad, in the selection popup');
     const arms = [...collect(panel, 'editor-arm'), ...collect(panel, 'editor-arm is-active')];
     assert.equal(arms.length, PIECE_KINDS.length, 'one palette button per piece kind, ball included');
     assert.ok(arms.every((b) => titleOf(b).length > 0), 'every palette button explains itself');
@@ -340,6 +387,7 @@ describe('level editor UI (M23)', () => {
   test('the delete tool removes the piece under the pointer', () => {
     const { editor, messages } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 700, y: 800 });
     editor.pointerDown({ x: 1200, y: 800 });
     assert.equal(editor.draft().pieces.length, 4); // ground, plinth, two columns
@@ -356,6 +404,7 @@ describe('level editor UI (M23)', () => {
   test('d deletes the selected piece and undo brings it back', () => {
     const { editor } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 700, y: 800 });
     editor.pointerDown({ x: 1200, y: 800 });
     assert.equal(editor.draft().pieces.length, 4);
@@ -368,6 +417,7 @@ describe('level editor UI (M23)', () => {
   test('stepping a parameter changes the exported level', () => {
     const { editor, mount } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 900, y: 800 });
     editor.pointerUp();
     const row = fieldRow(mount, 'width')!;
@@ -398,7 +448,7 @@ describe('level editor UI (M23)', () => {
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 105);
     assert.ok(editor.key(','), ', turns back');
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 90);
-    const straighten = findButton(mount, (text) => text === '0°')!;
+    const straighten = findButton(mount, (text) => text.includes('0° reset'))!;
     assert.match(titleOf(straighten), /straighten/i, 'the rotation box offers a way back to flat');
     straighten.click();
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 0, '0° clears the turn');
@@ -422,6 +472,7 @@ describe('level editor UI (M23)', () => {
   test('Ctrl+Z undoes, and the plain z chord is left alone', () => {
     const { editor } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 700, y: 800 });
     editor.pointerDown({ x: 1200, y: 800 });
     assert.equal(editor.draft().pieces.length, 4);
@@ -435,11 +486,12 @@ describe('level editor UI (M23)', () => {
   test('the overlay reports selection, handles, and the pointer', () => {
     const { editor } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 900, y: 800 });
     const selected = editor.overlay();
     assert.equal(selected.tool, 'place');
-    assert.ok(selected.selected, 'a placed piece is outlined');
-    assert.equal(selected.selected!.piece.kind, 'block');
+    assert.equal(selected.selected.length, 1, 'a placed piece is outlined');
+    assert.equal(selected.selected[0]!.piece.kind, 'block');
     assert.deepEqual(selected.handles, [], 'handles only appear in resize mode');
     assert.equal(selected.pointer!.x, 900, 'the pointer dot follows the press');
     editor.key('g');
@@ -449,7 +501,99 @@ describe('level editor UI (M23)', () => {
     assert.equal(resizing.grabbing, 'right', 'the grabbed handle is the one being dragged');
     editor.pointerUp();
     editor.key('d');
-    assert.equal(editor.overlay().selected, null, 'deleting leaves nothing outlined');
+    assert.equal(editor.overlay().selected.length, 0, 'deleting leaves nothing outlined');
+  });
+
+  test('Shift+press multi-selects, Ctrl+A selects the stage, and tools act on all of them (M28)', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.pointerDown({ x: 420, y: 140 });
+    editor.pointerDown({ x: 540, y: 140 });
+    editor.setTool('select');
+    editor.pointerDown({ x: 300, y: 140 });
+    assert.equal(editor.selection().length, 1);
+    editor.pointerDown({ x: 420, y: 140 }, { shift: true });
+    editor.pointerDown({ x: 540, y: 140 }, { shift: true });
+    assert.equal(editor.selection().length, 3);
+    // Shift+press again takes a piece out of the selection.
+    editor.pointerDown({ x: 540, y: 140 }, { shift: true });
+    assert.equal(editor.selection().length, 2);
+    assert.equal(editor.overlay().selected.length, 2, 'the outline covers the whole group');
+    editor.pointerDown({ x: 540, y: 140 }, { shift: true });
+
+    assert.ok(editor.key('a', { ctrl: true }), 'Ctrl+A selects the whole stage');
+    assert.equal(editor.selection().length, editor.draft().pieces.length);
+    // Re-select just the three placed blocks so the group gestures are measurable.
+    editor.setTool('select');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.pointerDown({ x: 420, y: 140 }, { shift: true });
+    editor.pointerDown({ x: 540, y: 140 }, { shift: true });
+    assert.equal(editor.selection().length, 3);
+
+    // Move drags the whole group, measured from where the press started.
+    const before = editor.selection().map((p) => ({ x: p.x, y: p.y ?? 0 }));
+    editor.setTool('move');
+    editor.pointerDown({ x: 540, y: 140 });
+    editor.pointerMove({ x: 560, y: 120 });
+    editor.pointerUp();
+    assert.deepEqual(
+      editor.selection().map((p) => ({ x: p.x, y: p.y ?? 0 })),
+      before.map((v) => ({ x: v.x + 20, y: v.y - 20 })),
+    );
+
+    // A resize pulls one edge and every piece takes that same amount. The group moved, so the grab
+    // is measured from where the pieces are now.
+    const grabbed = editor.selection()[0] as BlockPiece;
+    const edge = pieceAnchor(grabbed).x + grabbed.w / 2;
+    editor.setTool('resize');
+    editor.pointerDown({ x: edge, y: pieceAnchor(grabbed).y });
+    editor.pointerMove({ x: edge + 30, y: pieceAnchor(grabbed).y });
+    editor.pointerUp();
+    assert.deepEqual(editor.selection().map((p) => (p as BlockPiece).w), [60, 60, 60]);
+
+    // Delete removes the whole selection.
+    editor.setTool('delete');
+    editor.pointerDown({ x: 320, y: 120 });
+    assert.equal(editor.draft().pieces.length, 2, 'the three selected blocks are gone, the stage pieces stay');
+  });
+
+  test('the duplicate tool copies the selection and selects the copies (M28)', () => {
+    const { editor, messages } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.pointerDown({ x: 420, y: 140 });
+    editor.setTool('select');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.pointerDown({ x: 420, y: 140 }, { shift: true });
+    assert.equal(editor.selection().length, 2);
+
+    editor.setTool('duplicate');
+    editor.pointerDown({ x: 700, y: 300 });
+    const copies = editor.selection();
+    assert.equal(editor.draft().pieces.length, 6);
+    assert.equal(copies.length, 2);
+    // The copies keep their offsets from the selection's middle, so a group lands as a group.
+    assert.equal((copies[0] as BlockPiece).x, 640);
+    assert.equal((copies[1] as BlockPiece).x, 760);
+    assert.equal(copies[0]!.y, 300);
+    assert.match(lastMessage(messages), /copied 2 piece/);
+
+    // A resize on one copy grows both by the same amount.
+    editor.setTool('resize');
+    editor.pointerDown({ x: 653, y: 300 });
+    editor.pointerMove({ x: 683, y: 300 });
+    editor.pointerUp();
+    assert.deepEqual(editor.selection().map((p) => (p as BlockPiece).w), [58, 58]);
+
+    // The resize is one undo step; the copy is another.
+    assert.ok(editor.key('z', { ctrl: true }));
+    assert.deepEqual(editor.selection().map((p) => (p as BlockPiece).w), [30, 30], 'the pull went back');
+    assert.equal(editor.draft().pieces.length, 6, 'the copies are still there');
+    assert.ok(editor.key('z', { ctrl: true }));
+    assert.equal(editor.draft().pieces.length, 4, 'undo removes both copies in one step');
   });
 
   test('settle asks the game to run gravity on the stage', () => {
@@ -485,41 +629,45 @@ describe('level editor UI (M23)', () => {
   test('arming a piece switches to the place tool, and presentation is told', () => {
     const { editor, mount, tools } = makeEditor();
     editor.open();
-    assert.equal(editor.tool(), 'place', 'editing starts in place mode');
+    assert.equal(editor.tool(), 'select', 'editing starts in select mode, so a press never ruins the stage');
     assert.ok(editor.key('v'));
     assert.equal(editor.tool(), 'move');
     findButton(mount, (text) => text.startsWith('block'))!.click();
     assert.equal(editor.tool(), 'place', 'arming a piece means a press places it');
-    assert.deepEqual(tools, ['place', 'move', 'place'], 'every mode change is reported');
+    assert.deepEqual(tools, ['select', 'move', 'place'], 'every mode change is reported');
     assert.match(findButton(mount, (text) => text.includes('place [q]'))!.className, /is-active/, 'the active tool is lit');
   });
 
   test('the tool row and the controls explain themselves on hover', () => {
     const { editor, mount } = makeEditor();
     editor.open();
+    editor.setTool('place');
     editor.pointerDown({ x: 1420, y: 700 });
-    editor.pointerUp(); // a selected piece, so the Selected box and its buttons exist
-    for (const label of ['place [q]', 'move [v]', 'resize [g]', 'delete [x]']) {
+    editor.pointerUp(); // a selected piece, so the popup and its buttons exist
+    for (const label of ['select [Esc]', 'place [q]', 'move [v]', 'resize [g]', 'duplicate [c]', 'delete [x]']) {
       const control = findButton(mount, (text) => text.includes(label))!;
       assert.ok(control, `the tool row shows ${label}`);
       assert.ok(titleOf(control).length > 20, `${label} explains itself`);
     }
+    assert.match(titleOf(findButton(mount, (text) => text.includes('close and play'))!), /Escape/, 'closing is a button, and the tip says Escape is not closing');
     assert.match(titleOf(findButton(mount, (text) => text.includes('settle [s]'))!), /gravity/, 'settle says what it does');
-    assert.match(titleOf(findButton(mount, (text) => text === '+90°')!), /quarter turn/, 'the quarter turn says what it does');
+    assert.match(titleOf(findButton(mount, (text) => text.includes('+90°'))!), /quarter turn/, 'the quarter turn says what it does');
     const shelter = findButton(mount, (text) => text.startsWith('shelter'))!;
     assert.match(titleOf(shelter), /two columns/, 'the palette says what a shelter is');
-    const sections = mount.children[0]!.children.filter((c) => c.className === 'editor-section');
+    const panel = mount.children[0]!;
+    const sections = panel.children.filter((c) => c.className === 'editor-section');
     assert.ok(sections.length >= 5, 'the panel is grouped into sections, tools first');
-    // M27: the sections whose content changes length scroll inside a fixed height (CSS), so the
-    // panel below them never moves when a piece is selected.
-    const scrollers = mount.children[0]!.children.flatMap((s) => s.children.filter((c) => c.className === 'editor-pieces' || c.className === 'editor-scroll'));
-    assert.ok(scrollers.some((c) => c.className === 'editor-pieces'), 'the piece list scrolls inside the panel');
-    assert.ok(scrollers.some((c) => c.className === 'editor-scroll'), 'the selected box scrolls inside the panel');
+    assert.ok(panel.children.some((c) => c.children.some((k) => k.className === 'editor-pieces')), 'the piece list scrolls inside the panel');
+    // M28: the selected-piece controls live in their own popup, outside the panel, so they never
+    // shift the sections below and never need scrolling to reach.
+    const popup = mount.children[1]!;
+    assert.equal(popup.className, 'editor-panel editor-selection');
+    assert.ok(popup.children.some((c) => c.className === 'editor-dpad'), 'the popup carries the nudge pad');
     // The panel's own layout is stable: selecting a piece never adds or removes a section.
-    const sectionsBefore = mount.children[0]!.children.length;
+    const panelBefore = panel.children.length;
     editor.pointerDown({ x: 700, y: 800 });
     editor.pointerUp();
-    assert.equal(mount.children[0]!.children.length, sectionsBefore, 'buttons pop up inside a section, not as new panel rows');
+    assert.equal(panel.children.length, panelBefore, 'selecting never changes the panel');
   });
 
   test('a shipped stage opens for editing', () => {

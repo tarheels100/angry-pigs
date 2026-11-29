@@ -26,7 +26,7 @@ const CROSS_PX = 11;
 const LABEL_PX = 11;
 
 export function createEditorOverlay(camera: Pick<CameraApi, 'zoom'>): EditorOverlay {
-  let state: EditorOverlayState = { tool: 'place', selected: null, handles: [], pointer: null, grabbing: null };
+  let state: EditorOverlayState = { tool: 'select', selected: [], handles: [], pointer: null, grabbing: null };
 
   return {
     set(next: EditorOverlayState): void {
@@ -37,12 +37,13 @@ export function createEditorOverlay(camera: Pick<CameraApi, 'zoom'>): EditorOver
       const px = (n: number): number => n / zoom;
       const tint = TOOL_TINTS[state.tool];
 
-      if (state.selected) {
-        const anchor = pieceAnchor(state.selected.piece);
-        const local = state.selected.local;
+      // Every selected piece gets its own outline, so a multi-selection reads as a group (M28).
+      for (const item of state.selected) {
+        const anchor = pieceAnchor(item.piece);
+        const local = item.local;
         ctx.save();
         ctx.translate(anchor.x, anchor.y);
-        ctx.rotate((state.selected.angle * Math.PI) / 180);
+        ctx.rotate((item.angle * Math.PI) / 180);
         ctx.strokeStyle = tint;
         ctx.lineWidth = px(OUTLINE_PX);
         ctx.strokeRect(local.left - anchor.x, local.top - anchor.y, local.right - local.left, local.bottom - local.top);

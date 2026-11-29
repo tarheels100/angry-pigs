@@ -43,10 +43,12 @@ size, so layout is assertable), `window.__trail`, `window.__debris`,
 `window.__music` (the stage engine: `playing()`, `info()` — running stage, recipe name, section,
 bar, intensity — `peak()` for the level on its output bus, `contextState()`, and `start(stageId)`),
 `window.__explosions` (blast count since load), `window.__steps()` (`loop.stepsTaken()`),
-`window.__editor` (`isOpen`, `open`, `close`, `tool`, `setTool`, `settle`, `pointerDown`,
-`pointerMove`, `pointerUp`, `draft`, `overlay` — tool, selected piece, its local footprint, edge
-handle positions, pointer, grab state — `exportJson` — enough to drive the panel with real mouse
-events, M26/M27), and `window.__options()` (the persisted
+`window.__camera` (`position`, `zoom`, `shakeOffset` — the view state, so a pan or zoom while editing
+is assertable, and a shake's draw offset can be forced in a test),
+`window.__editor` (`isOpen`, `open`, `close`, `tool`, `setTool`, `settle`, `selection` — the selected
+pieces, anchors and sizes — `pointerDown`, `pointerMove`, `pointerUp`, `draft`, `overlay` — tool,
+selected pieces, their local footprints, edge handle positions, pointer, grab state — `exportJson` —
+enough to drive the panel with real mouse events, M26/M27/M28), and `window.__options()` (the persisted
 settings, so a reload can be asserted). Nothing in the game reads them.
 
 Cost: one dev dependency plus browser binaries, and `npm run test:browser` kept separate
@@ -96,6 +98,9 @@ Implemented as Option A: `tests/browser/harness.mjs` + `tests/browser/game.brows
   text — so a test passes or fails in CI without image review. The M27 selection test samples the
   canvas for the overlay's cyan outline and amber handle squares (`getImageData` counts), which is
   how "the handles are actually painted, and the painted handle is the draggable one" is proven
-  rather than asserted from state. A frame can also be *looked at*: vision works through the strata
+  rather than asserted from state. M28 asserts DOM geometry instead of pixels for the selection popup
+  (`overflow: visible`, `scrollHeight <= clientHeight`, the main panel's width unchanged) and reads
+  `window.__camera` for the pan and wheel-zoom claims, because those are layout and view claims.
+  A frame can also be *looked at*: vision works through the strata
   provider (`docs/pushes/vision-model-setup.md`), which makes screenshot review a judgment layer,
   not a pass condition. Never assert on a model's description of a screenshot.

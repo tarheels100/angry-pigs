@@ -112,6 +112,20 @@ export interface FieldSpec {
   tip?: string;
 }
 
+/**
+ * Size limits (M28). These are *authoring* limits, not physics limits: they exist so a field
+ * cannot be stepped to zero or to something the renderer cannot paint, not so a stage stays small.
+ * The old caps (a 160-wide block, a 60-radius ball) were what made big structures impossible to
+ * build, so they are now generous — a block can be 600 units across, a ball 200 in radius, a
+ * bridge span 2400. What still bounds a piece is the stage itself: `clampToDraft` keeps anchors
+ * inside `bounds`, and the level loader rejects a body centre outside them.
+ */
+const SIZE_MIN = 4;
+const BLOCK_MAX = 600;
+const STRUCTURE_MAX = 900;
+const SPAN_MAX = 2400;
+const ART_MAX = 1600;
+
 /** Height limits shared by every piece: inside the stage bounds, above the ground. */
 const HEIGHT_MIN = 20;
 const HEIGHT_MAX = 880;
@@ -128,88 +142,88 @@ const ROTATE_FIELD: FieldSpec = {
 
 export const PIECE_FIELDS: Record<PieceKind, FieldSpec[]> = {
   block: [
-    { key: 'w', label: 'width', min: 10, max: 160, step: 10, tip: 'full width of the rectangle, in world units' },
-    { key: 'h', label: 'height', min: 20, max: 400, step: 20, tip: 'full height of the rectangle, in world units' },
+    { key: 'w', label: 'width', min: SIZE_MIN, max: BLOCK_MAX, step: 10, tip: 'full width of the rectangle, in world units' },
+    { key: 'h', label: 'height', min: SIZE_MIN, max: BLOCK_MAX, step: 20, tip: 'full height of the rectangle, in world units' },
     Y_FIELD('centre height', 'height of the rectangle\'s centre above the world floor — drag it up to stack it'),
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what it is made of: glass breaks easiest, metal last' },
     ROTATE_FIELD,
   ],
   stack: [
-    { key: 'count', label: 'blocks', min: 1, max: 8, step: 1, tip: 'how many blocks are piled' },
-    { key: 'w', label: 'width', min: 10, max: 160, step: 10, tip: 'full width of each block' },
-    { key: 'h', label: 'block height', min: 20, max: 200, step: 20, tip: 'height of each block in the pile' },
+    { key: 'count', label: 'blocks', min: 1, max: 16, step: 1, tip: 'how many blocks are piled' },
+    { key: 'w', label: 'width', min: SIZE_MIN, max: BLOCK_MAX, step: 10, tip: 'full width of each block' },
+    { key: 'h', label: 'block height', min: SIZE_MIN, max: 300, step: 20, tip: 'height of each block in the pile' },
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the pile is made of' },
     Y_FIELD('base height', 'the floor the pile stands on — lift it to hang a pile in the air'),
     ROTATE_FIELD,
   ],
   hut: [
-    { key: 'width', label: 'inside width', min: 60, max: 400, step: 20, tip: 'gap between the two support columns' },
-    { key: 'height', label: 'leg height', min: 60, max: 400, step: 20, tip: 'how tall the support columns are' },
+    { key: 'width', label: 'inside width', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'gap between the two support columns' },
+    { key: 'height', label: 'leg height', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'how tall the support columns are' },
     { key: 'columns', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the support columns' },
     { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the roof slab' },
     { key: 'screen', label: 'screen wall', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the front wall facing the launcher' },
-    { key: 'screenHeight', label: 'screen height', min: 40, max: 500, step: 20, tip: 'how tall the front wall is' },
+    { key: 'screenHeight', label: 'screen height', min: 10, max: STRUCTURE_MAX, step: 20, tip: 'how tall the front wall is' },
     Y_FIELD('base height', 'the floor the shelter stands on'),
     ROTATE_FIELD,
   ],
   tower: [
-    { key: 'width', label: 'width', min: 60, max: 400, step: 20, tip: 'how wide the tower is' },
-    { key: 'legs', label: 'legs', min: 1, max: 5, step: 1, tip: 'how many columns carry the storeys' },
-    { key: 'legHeight', label: 'leg height', min: 60, max: 400, step: 20, tip: 'height of the leg columns under the first storey' },
-    { key: 'storeys', label: 'storeys', min: 1, max: 4, step: 1, tip: 'how many glass storeys are stacked' },
-    { key: 'storeyColumns', label: 'storey columns', min: 1, max: 5, step: 1, tip: 'how many blocks per storey' },
-    { key: 'storeyHeight', label: 'storey height', min: 40, max: 300, step: 20, tip: 'height of one storey' },
+    { key: 'width', label: 'width', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'how wide the tower is' },
+    { key: 'legs', label: 'legs', min: 1, max: 10, step: 1, tip: 'how many columns carry the storeys' },
+    { key: 'legHeight', label: 'leg height', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'height of the leg columns under the first storey' },
+    { key: 'storeys', label: 'storeys', min: 1, max: 10, step: 1, tip: 'how many glass storeys are stacked' },
+    { key: 'storeyColumns', label: 'storey columns', min: 1, max: 10, step: 1, tip: 'how many blocks per storey' },
+    { key: 'storeyHeight', label: 'storey height', min: 10, max: 600, step: 20, tip: 'height of one storey' },
     { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the roof slab' },
     Y_FIELD('base height', 'the floor the tower stands on'),
     ROTATE_FIELD,
   ],
   platform: [
-    { key: 'span', label: 'span', min: 60, max: 600, step: 20, tip: 'width of the beam' },
-    { key: 'height', label: 'leg height', min: 40, max: 400, step: 20, tip: 'how high the beam sits above the base' },
-    { key: 'supports', label: 'supports', min: 1, max: 5, step: 1, tip: 'how many columns hold the beam' },
+    { key: 'span', label: 'span', min: 20, max: SPAN_MAX, step: 20, tip: 'width of the beam' },
+    { key: 'height', label: 'leg height', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'how high the beam sits above the base' },
+    { key: 'supports', label: 'supports', min: 1, max: 10, step: 1, tip: 'how many columns hold the beam' },
     { key: 'material', label: 'legs', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the support columns' },
     { key: 'beam', label: 'beam', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the beam that crushes' },
     Y_FIELD('base height', 'the floor the legs stand on'),
     ROTATE_FIELD,
   ],
   bridge: [
-    { key: 'span', label: 'span', min: 120, max: 900, step: 40, tip: 'distance the deck covers' },
-    { key: 'height', label: 'pier height', min: 60, max: 400, step: 20, tip: 'how high the deck sits above the base' },
-    { key: 'piers', label: 'piers', min: 2, max: 6, step: 1, tip: 'how many piers hold the deck up' },
+    { key: 'span', label: 'span', min: 40, max: SPAN_MAX, step: 40, tip: 'distance the deck covers' },
+    { key: 'height', label: 'pier height', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'how high the deck sits above the base' },
+    { key: 'piers', label: 'piers', min: 2, max: 10, step: 1, tip: 'how many piers hold the deck up' },
     { key: 'material', label: 'piers', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the piers' },
     { key: 'deck', label: 'deck', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the deck' },
     Y_FIELD('base height', 'the floor the piers stand on'),
     ROTATE_FIELD,
   ],
   wall: [
-    { key: 'courseW', label: 'course width', min: 20, max: 160, step: 10, tip: 'width of one brick course' },
-    { key: 'courseH', label: 'course height', min: 20, max: 160, step: 10, tip: 'height of one brick course' },
-    { key: 'courses', label: 'courses', min: 1, max: 8, step: 1, tip: 'how many courses tall the wall is' },
-    { key: 'columns', label: 'columns', min: 1, max: 5, step: 1, tip: 'how many bricks wide the wall is' },
+    { key: 'courseW', label: 'course width', min: SIZE_MIN, max: 400, step: 10, tip: 'width of one brick course' },
+    { key: 'courseH', label: 'course height', min: SIZE_MIN, max: 400, step: 10, tip: 'height of one brick course' },
+    { key: 'courses', label: 'courses', min: 1, max: 16, step: 1, tip: 'how many courses tall the wall is' },
+    { key: 'columns', label: 'columns', min: 1, max: 10, step: 1, tip: 'how many bricks wide the wall is' },
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the wall is built from' },
     Y_FIELD('base height', 'the floor the wall stands on'),
     ROTATE_FIELD,
   ],
   ball: [
-    { key: 'r', label: 'radius', min: 8, max: 60, step: 4, tip: 'radius of the ball' },
+    { key: 'r', label: 'radius', min: 3, max: 200, step: 4, tip: 'radius of the ball' },
     Y_FIELD('centre height', 'height of the ball\'s centre above the world floor'),
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the ball is made of' },
   ],
   bird: [
-    { key: 'r', label: 'radius', min: 10, max: 40, step: 2, tip: 'size of the bird' },
+    { key: 'r', label: 'radius', min: 4, max: 120, step: 2, tip: 'size of the bird' },
     { key: 'variant', label: 'silhouette', min: 0, max: 0, step: 1, choices: [...BIRD_VARIANTS], tip: 'the shape the theme paints (art only, never physics)' },
     { key: 'facing', label: 'facing', min: 0, max: 0, step: 1, choices: ['right', 'left'], tip: 'which way the bird looks' },
     Y_FIELD('perch height', 'the surface the bird sits on — lift it onto a beam'),
   ],
   prop: [
     { key: 'prop', label: 'kind', min: 0, max: 0, step: 1, choices: ['tree', 'ridge', 'plinth'], tip: 'which backdrop art to paint; scenery never carries the level' },
-    { key: 'w', label: 'width', min: 20, max: 400, step: 20, tip: 'width of the art' },
-    { key: 'h', label: 'height', min: 20, max: 800, step: 20, tip: 'height of the art' },
+    { key: 'w', label: 'width', min: 10, max: ART_MAX, step: 20, tip: 'width of the art' },
+    { key: 'h', label: 'height', min: 10, max: ART_MAX, step: 20, tip: 'height of the art' },
     Y_FIELD('centre height', 'height of the art\'s centre above the world floor'),
   ],
   static: [
-    { key: 'w', label: 'width', min: 40, max: 800, step: 40, tip: 'width of the immovable slab' },
-    { key: 'h', label: 'height', min: 10, max: 200, step: 10, tip: 'thickness of the slab' },
+    { key: 'w', label: 'width', min: 20, max: SPAN_MAX, step: 40, tip: 'width of the immovable slab' },
+    { key: 'h', label: 'height', min: SIZE_MIN, max: 600, step: 10, tip: 'thickness of the slab' },
     Y_FIELD('centre height', 'height of the slab\'s centre: a wall floats, a floor catches falling bodies'),
     { key: 'type', label: 'type', min: 0, max: 0, step: 1, choices: ['ground', 'wall'], tip: 'ground is the floor bodies land on; wall is a fixed barrier' },
   ],
@@ -768,6 +782,99 @@ export function resizePiece<T extends Piece>(piece: T, edge: ResizeEdge, point: 
   const current = pieceParam(piece, key);
   const base = typeof current === 'number' ? current : 0;
   return write({ [key]: clamp(base + delta) });
+}
+
+/**
+ * The signed amount an edge drag changes the field that edge controls, measured in the piece's own
+ * frame. Same measure `resizePiece` uses, factored out so a multi-selection resize can apply *one*
+ * amount to every selected piece (M28): pull an edge 30 units and each selected piece gains 30 on
+ * that axis, clamped by its own field limits.
+ */
+export function edgeDelta(piece: Piece, edge: ResizeEdge, point: { x: number; y: number }): number {
+  const key = resizeFieldFor(piece, edge);
+  if (!key) return 0;
+  const current = pieceParam(piece, key);
+  const base = typeof current === 'number' ? current : 0;
+  const fp = pieceLocalFootprint(piece);
+  const anchor = pieceAnchor(piece);
+  const local = pieceLocalPoint(piece, point);
+  const horizontal = edge === 'left' || edge === 'right';
+  if (piece.kind === 'ball' || piece.kind === 'bird') {
+    return Math.abs(horizontal ? local.x - anchor.x : local.y - anchor.y) - base;
+  }
+  if (CENTRE_KINDS.includes(piece.kind)) {
+    // Absolute sizing: the dragged edge lands on the pointer, so the change is new size minus old.
+    const size = edge === 'right' ? local.x - fp.left
+      : edge === 'left' ? fp.right - local.x
+      : edge === 'top' ? fp.bottom - local.y
+      : local.y - fp.top;
+    return size - base;
+  }
+  // Structures: the field is the builder's parameter, so it takes exactly how far the edge moved.
+  return edge === 'right' ? local.x - fp.right
+    : edge === 'left' ? fp.left - local.x
+    : edge === 'top' ? fp.top - local.y
+    : local.y - fp.bottom;
+}
+
+/**
+ * Add a signed amount to a size field, clamped to that field's own limits. The anchor stays where
+ * it is, so the piece grows about its anchor. This is the per-piece half of a multi-selection
+ * resize; the piece you actually dragged keeps `resizePiece`'s opposite-edge behaviour.
+ */
+export function resizeByDelta(piece: Piece, key: string, delta: number): Piece {
+  if (delta === 0) return piece;
+  const field = PIECE_FIELDS[piece.kind].find((f) => f.key === key);
+  if (!field) return piece;
+  const current = pieceParam(piece, key);
+  if (typeof current !== 'number') return piece;
+  const value = Math.min(field.max, Math.max(field.min, current + delta));
+  if (value === current) return piece;
+  return withParam(piece, key, value);
+}
+
+/**
+ * Move every listed piece by the same world delta, each clamped inside the stage. A selection moves
+ * as one block: structures carry their base line, centre pieces carry their centre (M28).
+ */
+export function translatePieces(draft: Draft, ids: string[], delta: { x: number; y: number }): Draft {
+  if (delta.x === 0 && delta.y === 0) return draft;
+  const wanted = new Set(ids);
+  return {
+    ...draft,
+    pieces: draft.pieces.map((piece) => {
+      if (!wanted.has(piece.id)) return piece;
+      const anchor = pieceAnchor(piece);
+      return movePiece(piece, clampToDraft(draft, { x: anchor.x + delta.x, y: anchor.y + delta.y }));
+    }),
+  };
+}
+
+/**
+ * Copy the listed pieces so the group's average anchor lands on `point`, keeping each piece's offset
+ * from that average. Copies get fresh ids from `idFor`, and the caller selects them (M28 duplicate).
+ */
+export function duplicatePieces(
+  draft: Draft,
+  ids: string[],
+  point: { x: number; y: number },
+  idFor: (index: number) => string,
+): { draft: Draft; ids: string[] } {
+  const originals = ids.map((id) => draft.pieces.find((p) => p.id === id)).filter((p): p is Piece => p !== undefined);
+  if (originals.length === 0) return { draft, ids: [] };
+  const meanX = originals.reduce((sum, p) => sum + pieceAnchor(p).x, 0) / originals.length;
+  const meanY = originals.reduce((sum, p) => sum + pieceAnchor(p).y, 0) / originals.length;
+  const offset = { x: point.x - meanX, y: point.y - meanY };
+  const copies: Piece[] = [];
+  const copyIds: string[] = [];
+  originals.forEach((piece, index) => {
+    const anchor = pieceAnchor(piece);
+    const moved = movePiece(piece, clampToDraft(draft, { x: anchor.x + offset.x, y: anchor.y + offset.y }));
+    const id = idFor(index);
+    copies.push({ ...(moved as unknown as Record<string, unknown>), id } as unknown as Piece);
+    copyIds.push(id);
+  });
+  return { draft: { ...draft, pieces: [...draft.pieces, ...copies] }, ids: copyIds };
 }
 
 /** A settled body, read out of the running game after gravity ran (docs/adr.md D46). */

@@ -9,6 +9,8 @@ import {
   draftToJson,
   draftToLevelDef,
   defaultPiece,
+  duplicatePieces,
+  edgeDelta,
   emptyDraft,
   grabEdge,
   movePiece,
@@ -16,12 +18,15 @@ import {
   pieceAt,
   pieceBodyMap,
   pieceFootprint,
+  pieceLocalFootprint,
   pieceLocalPoint,
   pieceSummary,
+  resizeByDelta,
   resizeFieldFor,
   resizeHandles,
   resizePiece,
   settleDraft,
+  translatePieces,
   validateDraft,
   withParam,
   type BallPiece,
@@ -219,11 +224,11 @@ describe('draft model (M23)', () => {
 
   test('resizing clamps to the field limits', () => {
     const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as BlockPiece;
-    assert.equal(resizePiece(block, 'right', { x: 4000, y: 800 }).w, 160, 'width stops at the field max');
-    assert.equal(resizePiece(block, 'right', { x: 886, y: 800 }).w, 10, 'width stops at the field min');
+    assert.equal(resizePiece(block, 'right', { x: 4000, y: 800 }).w, 600, 'width stops at the widened field max (M28)');
+    assert.equal(resizePiece(block, 'right', { x: 886, y: 800 }).w, 4, 'width stops at the field min');
     const ball = { ...defaultPiece('ball', 900, 'ba1'), y: 800 } as BallPiece;
     assert.equal(resizePiece(ball, 'right', { x: 940, y: 800 }).r, 40, 'a ball takes the drag distance as its radius');
-    assert.equal(resizePiece(ball, 'right', { x: 980, y: 800 }).r, 60, 'and stops at the field max');
+    assert.equal(resizePiece(ball, 'right', { x: 980, y: 800 }).r, 80, 'and stops at the field max');
   });
 
   test('a structure grows by the drag distance and keeps its base line', () => {
@@ -327,3 +332,77 @@ function perchLevel(target: NonNullable<LevelDef['targets']>[number]): LevelDef 
     scenery: [],
   };
 }
+describe('group gestures for the editor (M28)', () => {
+  const blocks = (): Piece[] => [
+    { ...defaultPiece('block', 300, 'a'), y: 140 } as BlockPiece,
+    { ...defaultPiece('block', 420, 'b'), y: 140 } as BlockPiece,
+  ];
+  const withPieces = (pieces: Piece[]) => ({ ...emptyDraft('group'), pieces });
+
+  test('edgeDelta measures a pull, and resizeByDelta gives that amount to another piece', () => {
+    const [a, b] = blocks();
+    // Pulling a's own right edge (315) out to 345 is an amount of 30.
+    assert.equal(edgeDelta(a!, 'right', { x: 345, y: 140 }), 30);
+    assert.equal(edgeDelta(a!, 'left', { x: 270, y: 140 }), 15, 'pulling the left edge outward measures as growth');
+    const grown = resizeByDelta(b!, resizeFieldFor(a!, 'right')!, 30) as BlockPiece;
+    assert.equal(grown.w, 60, 'the other piece takes the same amount');
+    assert.equal(grown.x, 420, 'a shared delta does not move a piece');
+    assert.equal(resizeByDelta(b!, '', 30), b, 'a piece with no field on that axis is left alone');
+    assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'right')!, 5000) as BlockPiece).w, 600, "the ceiling is the piece's own field");
+    assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'top')!, -5000) as BlockPiece).h, 4, 'and so is the floor');
+  });
+
+  test('translatePieces moves a group by one delta and leaves the rest alone', () => {
+    const draft = withPieces([...blocks(), { ...defaultPiece('static', 900, 's'), y: 860 } as Piece]);
+    const moved = translatePieces(draft, ['a', 'b'], { x: 20, y: -30 });
+    assert.equal(moved.pieces[0]!.x, 320);
+    assert.equal(moved.pieces[0]!.y, 110);
+    assert.equal(moved.pieces[1]!.x, 440);
+    assert.equal(moved.pieces[2]!.x, 900, 'an unselected slab is untouched');
+    assert.equal(moved.pieces[2]!.y, 860);
+  });
+
+  test('duplicatePieces copies a group to a point and reports the new ids', () => {
+    const draft = withPieces(blocks());
+    const result = duplicatePieces(draft, ['a', 'b'], { x: 700, y: 300 }, (i) => `copy-${i}`);
+    assert.deepEqual(result.ids, ['copy-0', 'copy-1']);
+    assert.equal(result.draft.pieces.length, 4);
+    // Offsets from the selection's middle (360,140) are kept, so a group lands as a group.
+    assert.equal((result.draft.pieces[2] as BlockPiece).x, 640);
+    assert.equal((result.draft.pieces[3] as BlockPiece).x, 760);
+    assert.equal(result.draft.pieces[2]!.y, 300);
+    // Material and the turn are copied; the originals stay where they were.
+    const tilted = { ...defaultPiece('hut', 300, 'h'), y: 300, angle: 25 } as Piece;
+    const withHut = withPieces([tilted]);
+    const copies = duplicatePieces(withHut, ['h'], { x: 500, y: 400 }, () => 'again');
+    assert.equal(copies.draft.pieces[1]!.angle, 25, 'the turn is copied');
+    assert.equal(withHut.pieces[0]!.x, 300, 'the original stays where it was');
+  });
+
+  test('a copied group exports as separate bodies and stays valid', () => {
+    // A bird is needed for the stage to be playable; the copies are bodies, the bird a target.
+    const pieces: Piece[] = [...blocks(), { ...defaultPiece('bird', 1300, 'bird'), y: 840 } as Piece];
+    const result = duplicatePieces(withPieces(pieces), ['a', 'b'], { x: 700, y: 300 }, (i) => `copy-${i}`);
+    const def = draftToLevelDef(result.draft);
+    assert.equal(def.objects!.length, 4, 'every piece, original and copy, becomes a body');
+    assert.equal(def.targets!.length, 1, 'the bird is copied once, as a target');
+    assert.equal(validateDraft(result.draft).errors.length, 0, 'the copied stage is still valid');
+  });
+
+  test('a turned piece keeps its own frame for hit-testing, handles, and resizing', () => {
+    const turned = { ...defaultPiece('block', 300, 'r'), y: 140, angle: 45 } as BlockPiece;
+    // Turned 45°, the 30 x 130 bar is a diamond; its axis-aligned bounding box is bigger than the
+    // painted bar, so a press must be read in the piece's own axes.
+    const local = pieceLocalFootprint(turned);
+    // The local frame is the piece's own box, un-rotated; the overlay rotates it when painting.
+    assert.equal(local.right - local.left, 30, 'the painted box is the piece\'s own width');
+    assert.equal(local.bottom - local.top, 130, 'and its own height');
+    assert.equal(pieceAt(withPieces([turned]), { x: 300, y: 140 }, 1)?.id, 'r', 'a press inside the painted bar hits it');
+    assert.equal(pieceAt(withPieces([turned]), { x: 355, y: 155 }, 1), null, 'a corner of the bounding box is not the piece');
+    assert.equal(resizeHandles(turned).length, 4, "the four handles are drawn in the piece's own frame");
+    // Its own right edge sits at world (310.6, 150.6); dragging out to (330, 170) measures along
+    // the piece's axis, not the screen axes.
+    assert.equal(Math.round(resizePiece(turned, 'right', { x: 310.6, y: 150.6 }).w), 30, 'pressing the own edge changes nothing');
+    assert.equal(Math.round(resizePiece(turned, 'right', { x: 330, y: 170 }).w), 57, 'the drag is measured along the piece\'s axis');
+  });
+});

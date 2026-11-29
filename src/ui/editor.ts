@@ -8,6 +8,8 @@ import {
   draftFromDef,
   draftToJson,
   draftToLevelDef,
+  duplicatePieces,
+  edgeDelta,
   emptyDraft,
   grabEdge,
   movePiece,
@@ -16,9 +18,12 @@ import {
   pieceLocalFootprint,
   pieceParam,
   pieceSummary,
+  resizeByDelta,
+  resizeFieldFor,
   resizeHandles,
   resizePiece,
   settleDraft,
+  translatePieces,
   validateDraft,
   withParam,
   type Draft,
@@ -45,10 +50,16 @@ import {
  * (`src/ui/editorOverlay.ts`), edge grabs are measured in the piece's own frame so a turned piece
  * resizes along its own axes, panel sections keep their size when selection changes, and the
  * canvas cursor stays a plain arrow with a tinted pointer dot rather than a shape nobody recognises.
+ *
+ * M28 made a selection mean *several* pieces. **Select** is the default mode (`Escape`); Shift+press
+ * adds a piece, Ctrl+A selects the whole stage. Move drags the whole selection, delete removes it,
+ * resize adds one amount to every selected piece's dimension on the dragged axis, and copy stamps the
+ * selection at the pointer and selects the copies. The per-piece controls left the panel for a popup
+ * at the top right that exists only while something is selected, so they never need scrolling.
  */
 
-/** What a canvas press does. */
-export type EditorTool = 'place' | 'move' | 'resize' | 'delete';
+/** What a canvas press does. `select` is the default mode and acts on the whole selection (M28). */
+export type EditorTool = 'select' | 'place' | 'move' | 'resize' | 'duplicate' | 'delete';
 
 /** Modifier keys the panel cares about; `shift` means a coarse step, `ctrl` means the undo chord. */
 export interface KeyMods {
@@ -59,8 +70,8 @@ export interface KeyMods {
 /** What the canvas overlay paints for the editor (M27). Read-only; presentation draws it. */
 export interface EditorOverlayState {
   tool: EditorTool;
-  /** The selected piece, in its own frame plus its turn, so the outline matches what is drawn. */
-  selected: { piece: Piece; local: ReturnType<typeof pieceLocalFootprint>; angle: number } | null;
+  /** Every selected piece, in its own frame plus its turn, so outlines match what is drawn (M28). */
+  selected: Array<{ piece: Piece; local: ReturnType<typeof pieceLocalFootprint>; angle: number }>;
   /** Edge handle positions in world space; only present in resize mode. */
   handles: Array<{ x: number; y: number; edge: ResizeEdge }>;
   /** Where the pointer last was, so the dot follows it instead of the pointer shape. */
@@ -71,10 +82,12 @@ export interface EditorOverlayState {
 
 /** The tools, in the order the panel shows them, with the key that selects each. */
 const TOOLS: Array<{ tool: EditorTool; label: string; key: string; tip: string }> = [
+  { tool: 'select', label: 'select', key: 'Esc', tip: 'the default mode: press a piece to select it, Shift+press to add another. With several selected, move/resize/delete/duplicate act on all of them at once.' },
   { tool: 'place', label: 'place', key: 'q', tip: 'a press puts the armed piece down at the pointer, even on top of another piece — that is how you stack. Pick a piece from the palette below to arm it.' },
-  { tool: 'move', label: 'move', key: 'v', tip: 'a press grabs the piece under the pointer and drags it. Pressing empty stage selects nothing.' },
-  { tool: 'resize', label: 'resize', key: 'g', tip: 'amber squares appear on the piece\'s own edges; press one and drag it: width, height, radius, span, or leg height, depending on the piece. A turned piece resizes along its own axes. A press in the middle only selects.' },
-  { tool: 'delete', label: 'delete', key: 'x', tip: 'a press on a piece removes it. d deletes the selected piece too.' },
+  { tool: 'move', label: 'move', key: 'v', tip: 'a press grabs the piece under the pointer and drags it. If several pieces are selected, the drag moves the whole selection together.' },
+  { tool: 'resize', label: 'resize', key: 'g', tip: "amber squares appear on each selected piece's own edges; press one and drag it. The amount you pull is added to every selected piece's dimension on that axis." },
+  { tool: 'duplicate', label: 'duplicate', key: 'c', tip: 'a press copies the selected pieces to the pointer, keeping their offsets; the copies become the selection.' },
+  { tool: 'delete', label: 'delete', key: 'x', tip: 'removes the whole selection; with nothing selected it removes the piece under the pointer. d does the same.' },
 ];
 
 /**
@@ -83,17 +96,21 @@ const TOOLS: Array<{ tool: EditorTool; label: string; key: string; tip: string }
  * pointer dot and label the overlay paints instead (docs/level-editor.md).
  */
 export const TOOL_CURSORS: Record<EditorTool, string> = {
+  select: 'default',
   place: 'default',
   move: 'default',
   resize: 'default',
+  duplicate: 'default',
   delete: 'default',
 };
 
 /** Colour of the pointer dot and selection outline per tool (the overlay reads these). */
 export const TOOL_TINTS: Record<EditorTool, string> = {
+  select: '#8fd0ff',
   place: '#6ef3ff',
   move: '#a8f7ff',
   resize: '#ffd28a',
+  duplicate: '#c6ffd6',
   delete: '#ff7a7a',
 };
 
@@ -128,8 +145,8 @@ export interface LevelEditor {
   setTool(tool: EditorTool): void;
   /** Run the settle window through the game (button and `s`). */
   settle(): void;
-  /** A canvas press while editing: what it does depends on the tool. */
-  pointerDown(point: { x: number; y: number }): void;
+  /** A canvas press while editing: what it does depends on the tool and the current selection. */
+  pointerDown(point: { x: number; y: number }, mods?: KeyMods): void;
   /** A canvas move while editing: the dragged piece follows the pointer. */
   pointerMove(point: { x: number; y: number }): void;
   /** The press ended: the drag's final position is committed. */
@@ -138,6 +155,8 @@ export interface LevelEditor {
   key(key: string, mods?: KeyMods): boolean;
   /** What the canvas overlay should paint (M27); presentation reads it, never mutates it. */
   overlay(): EditorOverlayState;
+  /** The selected pieces, in draft order (M28). Every tool acts on these. */
+  selection(): Piece[];
   draft(): Draft;
   /** Level JSON for the edited stage, ready to paste into `src/levels/lXX.ts`. */
   exportJson(): string;
@@ -153,6 +172,8 @@ const TURN = 15;
 const QUARTER = 90;
 /** How far from a handle a press still counts as grabbing it, in *screen* pixels. */
 const HANDLE_PX = 14;
+/** How much a shared size button adds or subtracts to every selected piece, in world units (M28). */
+const MULTI_STEP = 20;
 /** How many previous drafts undo keeps. */
 const UNDO_DEPTH = 20;
 /** Minimum gap between preview reloads while dragging, in ms. */
@@ -188,13 +209,21 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   let draft: Draft = emptyDraft();
   const history: Draft[] = [];
   let armed: PieceKind = 'block';
-  let selectedId: string | null = null;
-  let draggingId: string | null = null;
+  /** The selection, in the order it was picked (M28). Empty means nothing selected.
+   * A piece not in the draft is dropped, so undo and delete cannot leave a ghost id. */
+  let selectedIds: string[] = [];
+  /** The pieces a live drag moves, and the point the drag started from. */
+  let draggingIds: string[] = [];
+  let dragOrigin: { x: number; y: number } | null = null;
+  /** The draft a gesture started from. A drag is measured against this, so repeated pointer moves
+   * land the piece at one absolute place instead of stacking every delta (M28). */
+  let dragSnapshot: Draft | null = null;
   /** An edge grabbed in resize mode; one undo entry per gesture, like a drag. */
   let resizing: { id: string; edge: ResizeEdge } | null = null;
-  /** Where the pointer last was, for the overlay's pointer dot (M27). */
+  /** Where the pointer last was, for the overlay's pointer dot and the copy button. */
   let pointer: { x: number; y: number } | null = null;
-  let tool: EditorTool = 'place';
+  /** Select is the default: a press chooses pieces instead of doing something to them (M28). */
+  let tool: EditorTool = 'select';
   let lastPreviewAt = 0;
   let open = false;
   let seq = 0;
@@ -203,19 +232,22 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   panel.className = 'editor-panel';
   const title = document.createElement('div');
   title.className = 'editor-title';
-  const toolSection = section('Tool', 'what a press on the stage does: q place, v move, g resize an edge, x delete, s settle');
+  const toolSection = section('Tool', 'what a press on the stage does: Esc select (default), q place, v move, g resize an edge, c copy, x delete, s settle');
   const paletteSection = section('Place a piece', 'pick a piece, then press the stage; the press puts it exactly where the pointer is');
   // M27: the two sections whose content changes length get a fixed height and scroll inside,
   // so selecting a piece never pushes the sections below it up or down.
-  const piecesSection = section('Pieces in the stage', 'click a row to select it; press d to delete, Ctrl+Z or u to undo');
-  const selectedSection = section('Selected piece', 'drag it on the stage, or step it below; [ ] nudge sideways, , and . turn 15°, Shift+, Shift+. turn 90°');
+  const piecesSection = section('Pieces in the stage', 'click a row to select it; Shift+press on the stage adds another piece; Ctrl+A selects the whole stage; d deletes the selection, Ctrl+Z or u undoes');
   const launcherSection = section('Launcher and ammo', 'the pigs the stage gets and how far the carriage can be pulled');
-  const draftSection = section('Draft', 'save, load, and export the stage you are building');
-  const dragSection = section('With a piece selected', 'buttons that only apply sometimes live here, so the sections above never move when you select something');
+  const draftSection = section('Draft', 'close the editor and play, save, load, and export the stage you are building');
   const reportSection = section('Report', 'what the level loader says about this stage');
   scrollBody(piecesSection.body, 'editor-pieces');
-  scrollBody(selectedSection.body, 'editor-scroll');
   scrollBody(reportSection.body, 'editor-scroll');
+  // M28: the per-piece controls live in their own popup at the top right. It is only shown while
+  // something is selected and takes the vertical space its content needs, so those controls are
+  // never scrolled out of view and never shift the panel while you work.
+  const popup = document.createElement('div');
+  popup.className = 'editor-panel editor-selection';
+  popup.style.display = 'none';
   const exportBox = document.createElement('textarea');
   exportBox.className = 'editor-export';
   exportBox.rows = 4;
@@ -224,10 +256,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   // Only createElement / appendChild / removeChild / textContent / className / style / value, the
   // same subset src/ui/screens.ts uses, so the panel is testable with a fake DOM. Tooltips go
   // through the plain `title` property, which the stub tolerates.
-  for (const child of [title, toolSection.root, paletteSection.root, piecesSection.root, selectedSection.root, launcherSection.root, draftSection.root, reportSection.root, exportBox]) {
+  for (const child of [title, toolSection.root, paletteSection.root, piecesSection.root, launcherSection.root, draftSection.root, reportSection.root, exportBox]) {
     panel.appendChild(child);
   }
   mount.appendChild(panel);
+  mount.appendChild(popup);
 
   /** A labelled group: heading, hint, and a body the controls go into. */
   function section(label: string, hint: string): { root: HTMLElement; body: HTMLElement } {
@@ -336,29 +369,43 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   }
 
   /** A drag mutation: the draft changes without another undo entry, and previews on a throttle. */
+  /** A drag moves every grabbed piece by the same amount, measured from where the press started
+   * (M28). The grab offset is kept, so pressing the corner of a beam does not snap its anchor to
+   * the pointer. */
   function dragTo(point: { x: number; y: number }): void {
-    const id = draggingId;
-    if (!id) return;
+    const origin = dragOrigin;
+    if (!origin || draggingIds.length === 0) return;
     const clamped = clampToDraft(draft, point);
-    draft = { ...draft, pieces: draft.pieces.map((p) => (p.id === id ? movePiece(p, clamped) : p)) };
+    draft = translatePieces(dragSnapshot ?? draft, draggingIds, { x: clamped.x - origin.x, y: clamped.y - origin.y });
     previewThrottled();
     renderPieces();
-    renderSelected();
+    renderSelection();
   }
 
-  /** An edge pull: the piece's size field follows the pointer, still one undo entry. */
+  /**
+   * An edge pull: the piece you dragged follows the pointer, and every other selected piece takes
+   * *the same amount* added to or subtracted from its own dimension on that axis (M28). The amount
+   * is measured from the piece you grabbed, so a pull of 30 units is 30 units on every piece.
+   */
   function resizeTo(point: { x: number; y: number }): void {
     const grab = resizing;
     if (!grab) return;
-    const piece = draft.pieces.find((p) => p.id === grab.id);
+    const base = dragSnapshot ?? draft;
+    const piece = base.pieces.find((p) => p.id === grab.id);
     if (!piece) return;
     const clamped = clampToDraft(draft, point);
-    const next = resizePiece(piece, grab.edge, clamped);
-    if (next === piece) return;
-    draft = { ...draft, pieces: draft.pieces.map((p) => (p.id === piece.id ? next : p)) };
+    const delta = edgeDelta(piece, grab.edge, clamped);
+    const others = new Set(selectedIds.filter((id) => id !== grab.id));
+    const next = base.pieces.map((p) => {
+      if (p.id === grab.id) return resizePiece(p, grab.edge, clamped);
+      if (others.has(p.id)) return resizeByDelta(p, resizeFieldFor(p, grab.edge) ?? '', delta);
+      return p;
+    });
+    if (next.every((p, i) => p === draft.pieces[i])) return;
+    draft = { ...draft, pieces: next };
     previewThrottled();
     renderPieces();
-    renderSelected();
+    renderSelection();
   }
 
   function render(): void {
@@ -366,8 +413,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     renderTool();
     renderPalette();
     renderPieces();
-    renderSelected();
-    renderDrag();
+    renderSelection();
     renderLauncher();
     renderDraftActions();
     renderReport();
@@ -377,7 +423,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     clear(toolSection.body);
     const row = document.createElement('div');
     row.className = 'editor-row';
-    const icons: Record<EditorTool, string> = { place: '⊕', move: '✥', resize: '▢', delete: '✕' };
+    const icons: Record<EditorTool, string> = { select: '◎', place: '⊕', move: '✥', resize: '▢', duplicate: '⧉', delete: '✕' };
     for (const t of TOOLS) {
       row.appendChild(button(`${icons[t.tool]} ${t.label} [${t.key}]`, tool === t.tool ? 'editor-tool is-active' : 'editor-tool', () => setTool(t.tool), t.tip));
     }
@@ -414,14 +460,15 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
 
   function renderPieces(): void {
     clear(piecesSection.body);
+    const wanted = new Set(selectedIds);
     for (const piece of draft.pieces) {
       const row = document.createElement('button');
-      row.className = piece.id === selectedId ? 'editor-piece is-selected' : 'editor-piece';
+      row.className = wanted.has(piece.id) ? 'editor-piece is-selected' : 'editor-piece';
       row.type = 'button';
       row.textContent = pieceSummary(piece);
-      row.title = 'Select this piece; with the move tool (v) drag it on the stage, press d to delete it.';
+      row.title = 'Select this piece (replaces the selection); with the move tool (v) drag it on the stage, press d to delete the selection.';
       row.addEventListener('click', () => {
-        selectedId = piece.id;
+        select(piece.id, false);
         render();
       });
       piecesSection.body.appendChild(row);
@@ -434,66 +481,108 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     }
   }
 
-  function selected(): Piece | null {
-    return draft.pieces.find((p) => p.id === selectedId) ?? null;
+  /** The selected pieces, in draft order, so the popup and the canvas outline agree (M28). */
+  function selection(): Piece[] {
+    const wanted = new Set(selectedIds);
+    return draft.pieces.filter((p) => wanted.has(p.id));
   }
 
-  function renderSelected(): void {
-    clear(selectedSection.body);
-    const piece = selected();
-    if (!piece) {
-      const hint = document.createElement('div');
-      hint.className = 'editor-hint';
-      hint.textContent = 'nothing selected — press a piece with the move tool (v), or a row in the list';
-      selectedSection.body.appendChild(hint);
-      return;
-    }
-    const anchor = pieceAnchor(piece);
-    const heading = document.createElement('div');
-    heading.className = 'editor-selected';
-    heading.textContent = `${PIECE_LABELS[piece.kind]} · x ${Math.round(anchor.x)} · y ${Math.round(anchor.y)} · ${Math.round(piece.angle ?? 0)}°`;
-    selectedSection.body.appendChild(heading);
+  /** Pick one piece. `add` (Shift+press) toggles it into the existing selection instead. */
+  function select(id: string, add: boolean): void {
+    if (add) selectedIds = selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id];
+    else selectedIds = [id];
+  }
 
-    // A d-pad, so the arrows read as directions rather than four words in a wrapping row.
+  /** A group heading inside the selection popup. */
+  function appendGroupTitle(text: string, tip: string): void {
+    const label = document.createElement('div');
+    label.className = 'editor-group-title';
+    label.textContent = text;
+    label.title = tip;
+    popup.appendChild(label);
+  }
+
+  /** The d-pad: four arrows around the anchor cell. It nudges the whole selection (M28). */
+  function padRow(): HTMLElement {
     const pad = document.createElement('div');
     pad.className = 'editor-dpad';
     const padCell = (text: string, dx: number, dy: number, tip: string): void => {
       pad.appendChild(button(text, 'editor-step', () => moveSelected(dx, dy), tip));
     };
     padCell('', 0, 0, 'blank cell');
-    padCell('↑', 0, -NUDGE, `move ${NUDGE} units up — this is how you stack a piece on another one`);
+    padCell('↑', 0, -NUDGE, `move the selection ${NUDGE} units up — this is how you stack a piece on another one`);
     padCell('', 0, 0, 'blank cell');
-    padCell('←', -NUDGE, 0, `move ${NUDGE} units left (key [)`);
+    padCell('←', -NUDGE, 0, `move the selection ${NUDGE} units left (key [)`);
     padCell('·', 0, 0, 'the piece\'s anchor: x and y are its anchor position');
-    padCell('→', NUDGE, 0, `move ${NUDGE} units right (key ])`);
+    padCell('→', NUDGE, 0, `move the selection ${NUDGE} units right (key ])`);
     padCell('', 0, 0, 'blank cell');
-    padCell('↓', 0, NUDGE, `move ${NUDGE} units down`);
+    padCell('↓', 0, NUDGE, `move the selection ${NUDGE} units down`);
     padCell('', 0, 0, 'blank cell');
-    selectedSection.body.appendChild(pad);
+    return pad;
+  }
 
-    const fields = PIECE_FIELDS[piece.kind] ?? [];
-    appendFieldGroup(fields.filter((f) => !PLACEMENT_KEYS.includes(f.key)), 'Size & material');
-    appendFieldGroup(fields.filter((f) => PLACEMENT_KEYS.includes(f.key)), 'Placement');
-    appendRotation(piece);
-
-    selectedSection.body.appendChild(button('✕ delete', 'editor-step editor-delete', deleteSelected, 'remove this piece from the stage (key d)'));
+  /** A shared size row for a multi-selection: one amount added to or subtracted from every piece. */
+  function sharedSizeRow(label: string, axis: 'x' | 'y', step: number): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'editor-field';
+    const text = document.createElement('span');
+    text.className = 'editor-field-label';
+    text.textContent = `${label} ${selection().length} piece(s)`;
+    row.appendChild(text);
+    row.appendChild(button('−', 'editor-step editor-sign', () => applySharedSize(axis, -step), `subtract ${step} units from every selected piece's ${label} (its own field, clamped per piece)`));
+    row.appendChild(button('+', 'editor-step editor-sign', () => applySharedSize(axis, step), `add ${step} units to every selected piece's ${label} (its own field, clamped per piece)`));
+    return row;
   }
 
   /**
-   * Conditional buttons live in their own section below everything else (M27): a delete button
-   * appended inside the selected box pushed the launcher and report down whenever a piece was
-   * selected, so the panel jumped around as you worked.
+   * The selection popup (M28). It is shown only while something is selected. One piece gets its own
+   * fields; several get shared controls that act on all of them at once.
    */
-  function renderDrag(): void {
-    clear(dragSection.body);
-    if (!selected()) {
+  function renderSelection(): void {
+    clear(popup);
+    const pieces = selection();
+    selectedIds = pieces.map((p) => p.id);
+    popup.style.display = pieces.length === 0 ? 'none' : 'block';
+    if (pieces.length === 0) return;
+
+    const heading = document.createElement('div');
+    heading.className = 'editor-selected';
+    heading.textContent = pieces.length === 1
+      ? (() => {
+        const anchor = pieceAnchor(pieces[0]!);
+        return `${PIECE_LABELS[pieces[0]!.kind]} · x ${Math.round(anchor.x)} · y ${Math.round(anchor.y)} · ${Math.round(pieces[0]!.angle ?? 0)}°`;
+      })()
+      : `${pieces.length} pieces selected`;
+    popup.appendChild(heading);
+    popup.appendChild(padRow());
+
+    if (pieces.length === 1) {
+      const piece = pieces[0]!;
+      const fields = PIECE_FIELDS[piece.kind] ?? [];
+      appendFieldGroup(fields.filter((f) => !PLACEMENT_KEYS.includes(f.key)), 'Size & material', piece);
+      appendFieldGroup(fields.filter((f) => PLACEMENT_KEYS.includes(f.key)), 'Placement', piece);
+    } else {
+      appendGroupTitle('Size (all selected)', 'each ± button adds or subtracts one amount to every selected piece');
+      const grid = document.createElement('div');
+      grid.className = 'editor-fields';
+      grid.appendChild(sharedSizeRow('width', 'x', MULTI_STEP));
+      grid.appendChild(sharedSizeRow('height', 'y', MULTI_STEP));
+      popup.appendChild(grid);
+    }
+    appendRotation(pieces[0]!, pieces.length);
+
+    const actions = document.createElement('div');
+    actions.className = 'editor-row';
+    actions.appendChild(button('⧉ copy [c]', 'editor-step', () => duplicateSelection(), 'copy the selection to the pointer; the copies become the new selection (key c)'));
+    actions.appendChild(button('✕ delete [d]', 'editor-step editor-delete', deleteSelected, 'remove every selected piece (key d)'));
+    popup.appendChild(actions);
+
+    if (pieces.length > 1) {
       const hint = document.createElement('div');
       hint.className = 'editor-hint';
-      hint.textContent = 'nothing selected — pick a row above';
-      dragSection.body.appendChild(hint);
-      return;
+      hint.textContent = 'the tools act on all of them: v drags the group, g pulls one edge and every piece takes that amount';
+      popup.appendChild(hint);
     }
-    dragSection.body.appendChild(button('✕ delete', 'editor-step editor-delete', deleteSelected, 'remove this piece from the stage (key d)'));
   }
 
   /**
@@ -501,98 +590,161 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
    * and a 15° step is for nudging a beam onto its supports (M27). Statics, props, birds and
    * balls have no angle field, so the box explains why instead of silently doing nothing.
    */
-  function appendRotation(piece: Piece): void {
-    const label = document.createElement('div');
-    label.className = 'editor-group-title';
-    label.textContent = 'Rotation';
-    label.title = 'Turns are authored in degrees and applied about the anchor; physics gets radians (docs/level-format.md).';
-    selectedSection.body.appendChild(label);
+  function appendRotation(piece: Piece, count: number): void {
+    appendGroupTitle(
+      'Rotation',
+      'turns are authored in degrees and applied about the anchor; physics gets radians (docs/level-format.md)',
+    );
     const row = document.createElement('div');
     row.className = 'editor-row editor-rotate';
-    const turns = piece.kind !== 'prop' && piece.kind !== 'static' && piece.kind !== 'bird' && piece.kind !== 'ball';
+    const turns = rotatable(piece);
+    const plural = count > 1 ? ' every selected piece that can turn' : ' this piece';
     const tips = turns
-      ? { minus: 'turn the piece about its anchor by degrees', zero: 'straighten the piece back to 0°' }
+      ? { minus: `turn${plural} about its anchor by degrees`, zero: 'straighten the piece back to 0°' }
       : { minus: 'this piece has no angle — scenery, slabs, birds and circles are never turned', zero: 'this piece has no angle to clear' };
-    row.appendChild(button('−90°', 'editor-step', () => rotateSelected(-QUARTER), `quarter turn anticlockwise. ${tips.minus}`));
+    // The steps are paired, and the quarter turn is the one a level actually uses (M27).
     row.appendChild(button('−15°', 'editor-step', () => rotateSelected(-TURN), `fine turn anticlockwise. ${tips.minus}`));
-    row.appendChild(button('0°', 'editor-step', () => straighten(), tips.zero));
     row.appendChild(button('+15°', 'editor-step', () => rotateSelected(TURN), `fine turn clockwise. ${tips.minus}`));
-    row.appendChild(button('+90°', 'editor-step', () => rotateSelected(QUARTER), `quarter turn clockwise. ${tips.minus}`));
-    selectedSection.body.appendChild(row);
+    row.appendChild(button('⥮ +90°', 'editor-step', () => rotateSelected(QUARTER), `quarter turn clockwise — the rotation a level usually needs. Shift on −15° turns anticlockwise by a quarter. ${tips.minus}`));
+    row.appendChild(button('0° reset', 'editor-step', () => straighten(), tips.zero));
+    popup.appendChild(row);
   }
 
   /** Fields laid out as rows of `label − +`, so a value changing width never moves its buttons. */
-  function appendFieldGroup(fields: FieldSpec[], groupTitle: string): void {
+  function appendFieldGroup(fields: FieldSpec[], groupTitle: string, piece: Piece): void {
     if (fields.length === 0) return;
-    const label = document.createElement('div');
-    label.className = 'editor-group-title';
-    label.textContent = groupTitle;
-    selectedSection.body.appendChild(label);
+    appendGroupTitle(groupTitle, 'these controls apply to the selected piece');
     const grid = document.createElement('div');
     grid.className = 'editor-fields';
     for (const field of fields) {
-      if (field.choices) grid.appendChild(choice(selected()!, field));
-      else grid.appendChild(stepper(selected()!, field));
+      if (field.choices) grid.appendChild(choice(piece, field));
+      else grid.appendChild(stepper(piece, field));
     }
-    selectedSection.body.appendChild(grid);
+    popup.appendChild(grid);
   }
 
   function stepField(id: string, key: string, delta: number): void {
     const piece = draft.pieces.find((p) => p.id === id);
     if (!piece) return;
     const field = PIECE_FIELDS[piece.kind]?.find((f) => f.key === key);
+    if (!field) return;
     const current = pieceParam(piece, key);
     if (typeof current !== 'number') return;
-    const value = current + delta;
-    if (field && (value < field.min || value > field.max)) return;
+    const value = Math.min(field.max, Math.max(field.min, current + delta));
+    if (value === current) return;
     commit({ ...draft, pieces: draft.pieces.map((p) => (p.id === id ? withParam(p, key, value) : p)) });
   }
 
-  /** Move the selected piece's anchor; a structure or a bird carries its whole shape. */
+  /** Move the whole selection by the same nudge; structures carry their base line (M28). */
   function moveSelected(dx: number, dy: number): void {
-    const piece = selected();
-    if (!piece) return;
-    const anchor = pieceAnchor(piece);
-    const point = clampToDraft(draft, { x: anchor.x + dx, y: anchor.y + dy });
-    commit({ ...draft, pieces: draft.pieces.map((p) => (p.id === piece.id ? movePiece(p, point) : p)) });
+    if (selection().length === 0) return;
+    commit(translatePieces(draft, selectedIds, { x: dx, y: dy }));
   }
 
+  /**
+   * Add or subtract one amount on a size axis for every selected piece (M28). The field is each
+   * piece's own (span for a bridge, course width for a wall), clamped by its own limits.
+   */
+  function applySharedSize(axis: 'x' | 'y', delta: number): void {
+    if (selection().length === 0) return;
+    const wanted = new Set(selectedIds);
+    const edge: ResizeEdge = axis === 'x' ? 'right' : 'top';
+    const next = draft.pieces.map((p) => (wanted.has(p.id) ? resizeByDelta(p, resizeFieldFor(p, edge) ?? '', delta) : p));
+    if (next.every((p, i) => p === draft.pieces[i])) {
+      deps.onMessage(`edit: none of the selected pieces has a ${axis === 'x' ? 'width' : 'height'} field to change`);
+      return;
+    }
+    commit({ ...draft, pieces: next });
+  }
+
+  /** Kinds that carry an angle: everything except scenery, slabs, birds, and circles. */
+  function rotatable(piece: Piece): boolean {
+    return piece.kind !== 'prop' && piece.kind !== 'static' && piece.kind !== 'bird' && piece.kind !== 'ball';
+  }
+
+  /** Turn every selected piece that has an angle, by the same amount. */
   function rotateSelected(delta: number): void {
-    const piece = selected();
-    if (!piece || piece.kind === 'prop' || piece.kind === 'static' || piece.kind === 'bird' || piece.kind === 'ball') {
+    const pieces = selection().filter(rotatable);
+    if (pieces.length === 0) {
       deps.onMessage('edit: this piece cannot rotate (scenery and slabs have no angle)');
       return;
     }
-    stepField(piece.id, 'angle', delta);
+    const wanted = new Set(pieces.map((p) => p.id));
+    commit({
+      ...draft,
+      pieces: draft.pieces.map((p) => {
+        if (!wanted.has(p.id)) return p;
+        const current = pieceParam(p, 'angle');
+        if (typeof current !== 'number') return p;
+        const value = Math.min(180, Math.max(-180, current + delta));
+        return withParam(p, 'angle', value);
+      }),
+    });
   }
 
-  /** Clear the turn: the piece returns to 0° about its anchor (the straighten button). */
+  /** Clear the turn on every selected piece that has one (the straighten button). */
   function straighten(): void {
-    const piece = selected();
-    if (!piece || piece.kind === 'prop' || piece.kind === 'static' || piece.kind === 'bird' || piece.kind === 'ball') {
+    const pieces = selection().filter(rotatable);
+    if (pieces.length === 0) {
       deps.onMessage('edit: this piece cannot rotate (scenery and slabs have no angle)');
       return;
     }
-    if (!piece.angle) {
+    if (pieces.every((p) => !p.angle)) {
       deps.onMessage('edit: already straight');
       return;
     }
-    commit({ ...draft, pieces: draft.pieces.map((p) => (p.id === piece.id ? withParam(p, 'angle', 0) : p)) });
+    const wanted = new Set(pieces.map((p) => p.id));
+    commit({ ...draft, pieces: draft.pieces.map((p) => (wanted.has(p.id) ? withParam(p, 'angle', 0) : p)) });
   }
 
+  /** Delete every selected piece; with no selection there is nothing to remove (M28). */
   function deleteSelected(): void {
-    const piece = selected();
-    if (!piece) return;
-    selectedId = null;
-    draggingId = null;
+    const pieces = selection();
+    if (pieces.length === 0) {
+      deps.onMessage('edit: nothing selected — press a piece with the select tool (Esc)');
+      return;
+    }
+    const wanted = new Set(selectedIds);
+    selectedIds = [];
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
     resizing = null;
-    commit({ ...draft, pieces: draft.pieces.filter((p) => p.id !== piece.id) });
+    commit({ ...draft, pieces: draft.pieces.filter((p) => !wanted.has(p.id)) });
+    deps.onMessage(`edit: deleted ${pieces.length} piece(s)`);
+  }
+
+  /**
+   * Copy the selection to a point (M28). Each copy keeps its offset from the selection's average
+   * anchor, so a group of pieces is stamped as a group; the copies become the selection, which is
+   * what makes the next press (move, resize, delete) act on them.
+   */
+  function duplicateSelection(point?: { x: number; y: number }): void {
+    const pieces = selection();
+    if (pieces.length === 0) {
+      deps.onMessage('edit: nothing selected to copy — press a piece with the select tool (Esc)');
+      return;
+    }
+    seq += 1;
+    const meanX = pieces.reduce((sum, p) => sum + pieceAnchor(p).x, 0) / pieces.length;
+    const meanY = pieces.reduce((sum, p) => sum + pieceAnchor(p).y, 0) / pieces.length;
+    const at = point ?? pointer ?? { x: meanX + 60, y: meanY };
+    const result = duplicatePieces(draft, selectedIds, clampToDraft(draft, at), (index) => `p${seq}-${index}`);
+    if (result.ids.length === 0) return;
+    selectedIds = result.ids;
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
+    commit(result.draft);
+    deps.onMessage(`edit: copied ${result.ids.length} piece(s) to ${Math.round(at.x)}·${Math.round(at.y)} — the copies are the selection`);
   }
 
   /** Choose a cursor mode and tell presentation, so the canvas says what a press will do. */
   function setTool(next: EditorTool): void {
     tool = next;
-    draggingId = null;
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
     resizing = null;
     deps.onTool?.(next);
     render();
@@ -601,7 +753,9 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   /** Ask the game to settle the authored arrangement, then move each piece to where gravity left
    * it, so editing continues from what the canvas actually shows (docs/adr.md D46). */
   function settle(): void {
-    draggingId = null;
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
     resizing = null;
     const bodies = deps.onSettle();
     pushUndo();
@@ -640,15 +794,17 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     row.className = 'editor-row';
     row.appendChild(button('undo', 'editor-action', undo, 'revert the last change (key u); a whole drag is one step'));
     row.appendChild(button('clear', 'editor-action', () => commit(emptyDraft(draft.name)), 'throw the stage away and start from an empty draft with ground and plinth'));
-    row.appendChild(button('play', 'editor-action', () => { closePanel(); deps.onClose(); }, 'close the editor and play the stage you built (Enter)'));
+    row.appendChild(button('close and play', 'editor-action', () => { closePanel(); deps.onClose(); }, 'close the editor and play the stage you built (Enter). Escape no longer closes the editor — it switches to the select tool.'));
     row.appendChild(button('export', 'editor-action', () => { exportBox.value = draftToJson(draft); }, 'write the stage as level JSON below; paste it into src/levels/'));
     row.appendChild(button('save', 'editor-action', () => deps.onSave(clone(draft)), 'store the draft in this browser so it survives a reload'));
     row.appendChild(button('load saved', 'editor-action', () => {
       const saved = deps.onLoad();
       if (saved) {
         draft = saved;
-        selectedId = null;
-        draggingId = null;
+        selectedIds = [];
+        draggingIds = [];
+        dragOrigin = null;
+        dragSnapshot = null;
         history.length = 0;
         render();
       } else deps.onMessage('edit: no saved draft');
@@ -665,8 +821,10 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     deps.stageDefs().forEach((def) => {
       stagesRow.appendChild(button(`open ${def.name}`, 'editor-action', () => {
         draft = draftFromDef(def);
-        selectedId = null;
-        draggingId = null;
+        selectedIds = [];
+        draggingIds = [];
+        dragOrigin = null;
+        dragSnapshot = null;
         history.length = 0;
         commit(clone(draft));
       }, `edit a copy of ${def.name}`));
@@ -698,8 +856,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       return;
     }
     draft = previous;
-    selectedId = null;
-    draggingId = null;
+    // Keep the selection where it still exists, so undo does not throw away the group you are on.
+    selectedIds = selectedIds.filter((id) => previous.pieces.some((piece) => piece.id === id));
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
     preview();
     render();
   }
@@ -709,16 +870,19 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     open = true;
     panel.style.display = 'flex';
     deps.onTool?.(tool);
-    deps.onMessage('level editor: the tool decides what a press does — q place, v move, g resize, x delete, s settle');
+    deps.onMessage('level editor: the tool decides what a press does — Esc select, q place, v move, g resize, c copy, x delete, s settle');
     render();
   }
 
   function closePanel(): void {
     if (!open) return;
     open = false;
-    draggingId = null;
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
     resizing = null;
     panel.style.display = 'none';
+    popup.style.display = 'none';
   }
 
   render();
@@ -743,19 +907,51 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     settle(): void {
       settle();
     },
-    pointerDown(point: { x: number; y: number }): void {
+    pointerDown(point: { x: number; y: number }, mods: KeyMods = {}): void {
       pointer = point;
       // Reach is measured in screen pixels, not world units, so the handles the overlay paints are
       // exactly the area a press grabs, at any zoom (M27).
       const zoom = deps.viewZoom?.() ?? 0.5;
       const hit = pieceAt(draft, point, tool === 'resize' ? HANDLE_PX / zoom : 1);
+
+      // Select mode chooses pieces and does nothing else; Shift toggles one in or out (M28).
+      if (tool === 'select') {
+        if (!hit) {
+          selectedIds = [];
+          render();
+          deps.onMessage('edit: nothing here — the selection is empty');
+          return;
+        }
+        select(hit.id, mods.shift === true);
+        render();
+        const count = selection().length;
+        deps.onMessage(count > 1
+          ? `edit: ${count} pieces selected — v moves them together, g resizes them by one amount, c copies them, d deletes them`
+          : `edit: ${pieceSummary(hit)} selected — v drags it, g shows its edge handles, c copies it`);
+        return;
+      }
+
+      // Copy mode stamps the selection at the pointer and selects the copies (M28).
+      if (tool === 'duplicate') {
+        duplicateSelection(point);
+        return;
+      }
+
       if (tool === 'delete') {
+        // With a selection, delete acts on the whole selection; otherwise on the piece under the
+        // pointer, so the tool still works when nothing is chosen.
+        if (selection().length > 0) {
+          deleteSelected();
+          return;
+        }
         if (!hit) {
           deps.onMessage('edit: nothing under the pointer to delete');
           return;
         }
-        selectedId = null;
-        draggingId = null;
+        selectedIds = [];
+        draggingIds = [];
+        dragOrigin = null;
+        dragSnapshot = null;
         commit({ ...draft, pieces: draft.pieces.filter((p) => p.id !== hit.id) });
         deps.onMessage(`edit: deleted ${PIECE_LABELS[hit.kind]} at ${Math.round(hit.x)}·${Math.round(pieceAnchor(hit).y)}`);
         return;
@@ -770,46 +966,55 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
         if (!edge) {
           // A press in the middle of a piece selects it, so resize mode still shows what you are
           // about to drag.
-          selectedId = hit.id;
+          select(hit.id, mods.shift === true);
           render();
           deps.onMessage(`edit: ${pieceSummary(hit)} — press one of the amber edge squares to drag it`);
           return;
         }
         pushUndo();
-        selectedId = hit.id;
+        if (!selectedIds.includes(hit.id)) select(hit.id, mods.shift === true);
         resizing = { id: hit.id, edge };
+        dragSnapshot = clone(draft);
         render();
-        deps.onMessage(`edit: dragging the ${edge} edge of ${PIECE_LABELS[hit.kind]}${hit.angle ? ` (turned ${Math.round(hit.angle)}°, so the drag follows the piece's own axes)` : ''}`);
+        const group = selectedIds.length > 1 ? ` — every selected piece takes the same amount` : '';
+        deps.onMessage(`edit: dragging the ${edge} edge of ${PIECE_LABELS[hit.kind]}${hit.angle ? ` (turned ${Math.round(hit.angle)}°, so the drag follows the piece's own axes)` : ''}${group}`);
         return;
       }
       if (tool === 'move') {
         if (!hit) {
-          selectedId = null;
+          selectedIds = [];
           render();
           deps.onMessage('edit: nothing here — press q (or the place tool) to put a piece down');
           return;
         }
         if (hit.kind === 'static') {
-          selectedId = hit.id;
+          select(hit.id, mods.shift === true);
           render();
           deps.onMessage('edit: ground and slabs move from the piece list, not from the stage');
           return;
         }
         // The drag's starting state is one undo step, not one per pointer move.
         pushUndo();
-        selectedId = hit.id;
-        draggingId = hit.id;
+        if (!selectedIds.includes(hit.id)) select(hit.id, mods.shift === true);
+        draggingIds = [...selectedIds];
+        dragOrigin = clampToDraft(draft, point);
+        dragSnapshot = clone(draft);
         render();
-        deps.onMessage(`edit: ${pieceSummary(hit)} — drag to move it`);
+        deps.onMessage(draggingIds.length > 1
+          ? `edit: ${draggingIds.length} pieces selected — drag moves them together`
+          : `edit: ${pieceSummary(hit)} — drag to move it`);
         return;
       }
       // Place mode: the press always puts the armed piece down, even on top of another piece.
       seq += 1;
       const clamped = clampToDraft(draft, point);
       const piece = defaultPiece(armed, clamped.x, `p${seq}`, clamped.y);
-      selectedId = piece.id;
-      draggingId = piece.id;
+      selectedIds = [piece.id];
+      draggingIds = [piece.id];
+      dragOrigin = clamped;
       commit({ ...draft, pieces: [...draft.pieces, piece] });
+      // The snapshot is the draft *after* the placement, so holding and moving drags the new piece.
+      dragSnapshot = clone(draft);
       deps.onMessage(`edit: placed ${PIECE_LABELS[armed]} at ${Math.round(piece.x)}·${Math.round(pieceAnchor(piece).y)} — hold and move to place it elsewhere`);
     },
     pointerMove(point: { x: number; y: number }): void {
@@ -826,25 +1031,36 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
         resizing = null;
         preview();
         render();
-        if (piece) deps.onMessage(`edit: ${pieceSummary(piece)} resized`);
+        if (piece) deps.onMessage(`edit: ${pieceSummary(piece)} resized${selectedIds.length > 1 ? ` (and ${selectedIds.length - 1} more by the same amount)` : ''}`);
         return;
       }
-      if (!draggingId) return;
-      const piece = draft.pieces.find((p) => p.id === draggingId);
-      draggingId = null;
+      if (draggingIds.length === 0) return;
+      const count = draggingIds.length;
+      const piece = draft.pieces.find((p) => p.id === draggingIds[0]);
+      draggingIds = [];
+      dragOrigin = null;
+      dragSnapshot = null;
       preview();
-      if (piece) deps.onMessage(`edit: ${pieceSummary(piece)} settled here`);
+      if (piece) deps.onMessage(count > 1 ? `edit: ${pieceSummary(piece)} and ${count - 1} other piece(s) settled here` : `edit: ${pieceSummary(piece)} settled here`);
     },
     key(key: string, mods: KeyMods = {}): boolean {
       if (!open) return false;
       if (mods.ctrl) {
         // Ctrl+Z is the undo chord people already know; `u` still works as the single-key form.
         if (key === 'z') { undo(); return true; }
+        // Ctrl+A selects the whole stage, so a big edit can be done in one gesture (M28).
+        if (key === 'a') {
+          selectedIds = draft.pieces.map((p) => p.id);
+          render();
+          deps.onMessage(`edit: selected all ${selectedIds.length} pieces — v, g, c, and d act on them together`);
+          return true;
+        }
         return false;
       }
-      if (key === 'Escape' || key === 'e') {
-        closePanel();
-        deps.onClose();
+      // Escape is the select tool, not the way out: closing is the "close and play" button (M28).
+      if (key === 'Escape') {
+        setTool('select');
+        deps.onMessage('edit: tool select — press a piece to select it, Shift+press adds another');
         return true;
       }
       if (key === 'u') { undo(); return true; }
@@ -853,7 +1069,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       if (key === 'q') { setTool('place'); deps.onMessage('edit: tool place — a press puts the armed piece down'); return true; }
       if (key === 'v') { setTool('move'); deps.onMessage('edit: tool move — press a piece to grab it'); return true; }
       if (key === 'g') { setTool('resize'); deps.onMessage('edit: tool resize — press near an edge and drag'); return true; }
-      if (key === 'x') { setTool('delete'); deps.onMessage('edit: tool delete — press a piece to remove it'); return true; }
+      if (key === 'c') { setTool('duplicate'); deps.onMessage('edit: tool copy — press to stamp the selected pieces at the pointer'); return true; }
+      if (key === 'x') { setTool('delete'); deps.onMessage('edit: tool delete — press removes the selection, or the piece under the pointer'); return true; }
       if (key === 's') { settle(); return true; }
       if (key === '[') { moveSelected(-NUDGE, 0); return true; }
       if (key === ']') { moveSelected(NUDGE, 0); return true; }
@@ -872,16 +1089,20 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       return clone(draft);
     },
     overlay(): EditorOverlayState {
-      const piece = selected();
+      const pieces = selection();
       return {
         tool,
-        selected: piece ? { piece, local: pieceLocalFootprint(piece), angle: piece.angle ?? 0 } : null,
-        // Handles appear in resize mode, and on the selected piece in other modes, so the drag
-        // target is never a guess (M27).
-        handles: piece && tool === 'resize' ? resizeHandles(piece) : [],
+        // Every selected piece is outlined; a multi-selection shows the whole group (M28).
+        selected: pieces.map((piece) => ({ piece, local: pieceLocalFootprint(piece), angle: piece.angle ?? 0 })),
+        // Handles appear in resize mode, on every selected piece, so the drag target is never a
+        // guess (M27) and a group resize has one handle per piece (M28).
+        handles: tool === 'resize' ? pieces.flatMap((piece) => resizeHandles(piece)) : [],
         pointer,
         grabbing: resizing?.edge ?? null,
       };
+    },
+    selection(): Piece[] {
+      return selection();
     },
     exportJson(): string {
       return draftToJson(draft);

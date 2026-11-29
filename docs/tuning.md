@@ -306,3 +306,23 @@ unwinnable.
 The M21 rows above for `composition.ts` and `playback.ts` are kept as history; those modules are
 deleted (D45).
 
+
+## M28 — editor size limits and group gestures (docs/adr.md D48)
+
+These are editor/model limits, not simulation constants: they change what a draft can hold, and the
+loader still validates the expanded bodies (`tests/levels.test.ts` covers shipped stages unchanged).
+
+| constant | value | where | reason / measurement |
+| --- | --- | --- | --- |
+| shared floor | `SIZE_MIN = 4` | `src/levels/draft.ts` | every size field stays positive, so an expanded body is never degenerate |
+| block width / height | 4 … **600** (was 4 … 160) | `PIECE_FIELDS.block` | a single piece wide enough to be a wall; browser test 36 reaches > 200 by dragging one edge |
+| ball, bird radius | 4 … 200 | `PIECE_FIELDS.ball` / `.bird` | a big target or a big rolling ball |
+| stack / tower count | 1 … 12 | `PIECE_FIELDS.stack` / `.tower` | taller piles; block height inside them stays 4 … 200 |
+| shelter parts | column 4 … 120, lintel 4 … 240, roof 16 … 320, screen 10 … 240 | `PIECE_FIELDS.shelter` | the four parts scale together about the base line |
+| beam length / leg height | 20 … **900** / 20 … 400 | `PIECE_FIELDS.beam` | a deck long enough to bridge a gap |
+| bridge deck length | 60 … **2400** | `PIECE_FIELDS.bridge` | the longest field in the model; `clampToDraft` keeps the span inside the stage bounds |
+| wall width / height | 10 … **1600** / 8 … 200 | `PIECE_FIELDS.wall` | a barrier wall that fills a frontage |
+| platform, scenery | 20 … 2400 / 20 … 1600 | `PIECE_FIELDS.platform` / `.scenery` | ground slabs and backdrops can span the stage |
+| drag measurement | press at world y 780, drag to 600 → anchor lands at 600 | `dragSnapshot` in `src/ui/editor.ts` | before the fix the same drag landed at 330, because each pointer move added its own delta to the current position instead of rebuilding from the press-time draft |
+| group resize | three 30-wide blocks, one edge pulled 60 → all three 90 | `resizeByDelta` + browser test 36 | "the resize amount applies to all" measured, not assumed |
+| duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |

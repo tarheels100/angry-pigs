@@ -19,7 +19,7 @@ import { createSfx } from './audio/sfx.ts';
 import { createMusicEngine, type MusicEngine } from './audio/tronEngine.ts';
 import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts';
 import { WORLD, LEVELS, levelAt, loadLevel } from './levels/index.ts';
-import { draftFromJson, draftToJson, type Draft } from './levels/draft.ts';
+import { draftFromJson, draftToJson, pieceAnchor, type Draft, type Piece } from './levels/draft.ts';
 import { createEditor, TOOL_CURSORS, type EditorTool } from './ui/editor.ts';
 import { createEditorOverlay } from './ui/editorOverlay.ts';
 import { pigType } from './game/pigs.ts';
@@ -205,6 +205,8 @@ if (!canvas || !hudEl || !appEl) {
       world: () => { width: number; height: number };
       worldToScreen: (p: { x: number; y: number }) => { x: number; y: number };
       screenToWorld: (p: { x: number; y: number }) => { x: number; y: number };
+      /** Where the camera looks, so a pan can be asserted (M28). */
+      position: () => { x: number; y: number };
       /** Screen displacement the renderer translates by; `shake` lets a test displace the view. */
       shakeOffset: () => { x: number; y: number };
       shake: (strength: number) => void;
@@ -245,9 +247,11 @@ if (!canvas || !hudEl || !appEl) {
       setTool: (tool: string) => void;
       /** Run the settle window, as the settle button and `s` do. */
       settle: () => void;
-      pointerDown: (point: { x: number; y: number }) => void;
+      pointerDown: (point: { x: number; y: number }, mods?: { shift?: boolean; ctrl?: boolean }) => void;
       pointerMove: (point: { x: number; y: number }) => void;
       pointerUp: () => void;
+      /** The selected pieces (M28), so browser tests can assert multi-select, copy, and group resize. */
+      selection: () => Piece[];
       key: (key: string, mods?: { shift?: boolean; ctrl?: boolean }) => boolean;
       overlay: () => unknown;
       draft: () => Draft;
@@ -404,18 +408,43 @@ if (!canvas || !hudEl || !appEl) {
     const shake = camera.shakeOffset();
     return camera.screenToWorld({ x: p.x - shake.x, y: p.y - shake.y });
   }
-  pointer.onDown((p) => {
+  /**
+   * Camera panning while editing (M28). A press with the middle or right button drags the view
+   * instead of editing a piece; "button 3" is read as the right button, and the middle button is
+   * accepted too because that is what some mice and trackpads send.
+   */
+  let panFrom: { x: number; y: number } | null = null;
+  /** Shift is a selection modifier for canvas presses, which carry no modifier state. */
+  let shiftHeld = false;
+  const isPanButton = (button: number): boolean => button === 1 || button === 2;
+
+  pointer.onDown((p, button) => {
     // Audio needs a user gesture; the first press is the natural unlock point.
     sfx.unlock();
     // While the editor is open a press places or selects a piece instead of aiming (M23).
     if (editor.isOpen()) {
-      editor.pointerDown(editorPoint(p));
+      if (isPanButton(button)) {
+        panFrom = p;
+        return;
+      }
+      editor.pointerDown(editorPoint(p), { shift: shiftHeld });
       return;
     }
     game.beginAim();
   });
   pointer.onMove((p) => {
     if (editor.isOpen()) {
+      // A pan press moves the camera by the pointer delta, in world units (M28). The loop is
+      // stopped while editing, so the pan repaints immediately.
+      if (panFrom) {
+        const from = editorPoint(panFrom);
+        const to = editorPoint(p);
+        const pos = camera.position();
+        camera.panTo(pos.x - (to.x - from.x), pos.y - (to.y - from.y));
+        panFrom = p;
+        repaint?.();
+        return;
+      }
       // A held press moves the selected piece; the drag commits on release (M24).
       editor.pointerMove(editorPoint(p));
       // The loop is stopped while editing (D46), so the pointer dot only moves if this repaints.
@@ -430,6 +459,10 @@ if (!canvas || !hudEl || !appEl) {
   });
   pointer.onUp(() => {
     if (editor.isOpen()) {
+      if (panFrom) {
+        panFrom = null;
+        return;
+      }
       editor.pointerUp();
       return;
     }
@@ -437,10 +470,20 @@ if (!canvas || !hudEl || !appEl) {
   });
   pointer.onCancel(() => {
     if (editor.isOpen()) {
+      panFrom = null;
       editor.pointerUp();
       return;
     }
     game.cancelAim();
+  });
+
+  // A middle-button press would start the browser's autoscroll, and a right-button press would
+  // open the context menu, both of which interrupt a camera pan (M28).
+  canvas.addEventListener('mousedown', (e: MouseEvent) => {
+    if (editor.isOpen() && (e.button === 1 || e.button === 2)) e.preventDefault();
+  });
+  canvas.addEventListener('contextmenu', (e: MouseEvent) => {
+    if (editor.isOpen()) e.preventDefault();
   });
 
   hud.onRestart(() => {
@@ -516,12 +559,20 @@ if (!canvas || !hudEl || !appEl) {
     // Wheel zooms; aiming stays pointer-driven so zoom cannot change a pull.
     camera.zoomBy(e.deltaY > 0 ? 0.9 : 1.1);
     e.preventDefault();
+    // The loop is stopped while editing (D46), so a zoom only shows up if this repaints (M28).
+    if (editor.isOpen()) repaint?.();
   }, { passive: false });
+
+  window.addEventListener('keyup', (e) => {
+    shiftHeld = e.shiftKey;
+  });
 
   window.addEventListener('keydown', (e) => {
     // While the editor is open its own keys take precedence (1..9 pick a piece, u or Ctrl+Z undo,
-    // d delete, [ ] nudge, , and . turn 15° with Shift turning 90°, Enter or Esc leave).
+    // Ctrl+A selects the stage, d deletes the selection, [ ] nudge, , and . turn, Enter or the
+    // "close and play" button leave; Escape switches to the select tool).
     const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
+    shiftHeld = e.shiftKey;
     if (editor.isOpen() && editor.key(mods.ctrl ? e.key.toLowerCase() : e.key, mods)) return;
     switch (e.key) {
       case 'e':
@@ -649,6 +700,7 @@ if (!canvas || !hudEl || !appEl) {
     world: () => camera.world(),
     worldToScreen: (p: { x: number; y: number }) => camera.worldToScreen(p),
     screenToWorld: (p: { x: number; y: number }) => camera.screenToWorld(p),
+    position: () => camera.position(),
     shakeOffset: () => camera.shakeOffset(),
     shake: (strength: number) => camera.shake(strength),
   };
@@ -674,9 +726,10 @@ if (!canvas || !hudEl || !appEl) {
     tool: () => editor.tool(),
     setTool: (tool) => editor.setTool(tool as EditorTool),
     settle: () => editor.settle(),
-    pointerDown: (point) => editor.pointerDown(point),
+    pointerDown: (point, mods) => editor.pointerDown(point, mods),
     pointerMove: (point) => editor.pointerMove(point),
     pointerUp: () => editor.pointerUp(),
+    selection: () => editor.selection().map((p) => ({ ...p, x: pieceAnchor(p).x, y: pieceAnchor(p).y })),
     key: (key, mods) => editor.key(key, mods),
     overlay: () => editor.overlay(),
     draft: () => editor.draft(),
