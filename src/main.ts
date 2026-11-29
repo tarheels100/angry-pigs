@@ -205,6 +205,9 @@ if (!canvas || !hudEl || !appEl) {
       world: () => { width: number; height: number };
       worldToScreen: (p: { x: number; y: number }) => { x: number; y: number };
       screenToWorld: (p: { x: number; y: number }) => { x: number; y: number };
+      /** Screen displacement the renderer translates by; `shake` lets a test displace the view. */
+      shakeOffset: () => { x: number; y: number };
+      shake: (strength: number) => void;
     };
     /** CSS size of the canvas box, so browser tests can assert the layout fills the window. */
     __viewport?: () => { cssWidth: number; cssHeight: number };
@@ -392,12 +395,21 @@ if (!canvas || !hudEl || !appEl) {
   hud.onEdit(() => openEditor());
 
   const pointer = createPointerSource(canvas);
+  /**
+   * Map a canvas point to world space the way the *drawn frame* shows it. The renderer translates
+   * by the shake offset, so a press has to undo it or the editor grabs a point away from the mark
+   * the user aimed at (M27: the resize handles sat to the right of where the cursor was).
+   */
+  function editorPoint(p: { x: number; y: number }): { x: number; y: number } {
+    const shake = camera.shakeOffset();
+    return camera.screenToWorld({ x: p.x - shake.x, y: p.y - shake.y });
+  }
   pointer.onDown((p) => {
     // Audio needs a user gesture; the first press is the natural unlock point.
     sfx.unlock();
     // While the editor is open a press places or selects a piece instead of aiming (M23).
     if (editor.isOpen()) {
-      editor.pointerDown(camera.screenToWorld(p));
+      editor.pointerDown(editorPoint(p));
       return;
     }
     game.beginAim();
@@ -405,7 +417,7 @@ if (!canvas || !hudEl || !appEl) {
   pointer.onMove((p) => {
     if (editor.isOpen()) {
       // A held press moves the selected piece; the drag commits on release (M24).
-      editor.pointerMove(camera.screenToWorld(p));
+      editor.pointerMove(editorPoint(p));
       // The loop is stopped while editing (D46), so the pointer dot only moves if this repaints.
       const now = performance.now();
       if (now - lastEditorRepaint > 40) {
@@ -637,6 +649,8 @@ if (!canvas || !hudEl || !appEl) {
     world: () => camera.world(),
     worldToScreen: (p: { x: number; y: number }) => camera.worldToScreen(p),
     screenToWorld: (p: { x: number; y: number }) => camera.screenToWorld(p),
+    shakeOffset: () => camera.shakeOffset(),
+    shake: (strength: number) => camera.shake(strength),
   };
   debug.__viewport = () => ({ cssWidth: canvas!.clientWidth, cssHeight: canvas!.clientHeight });
   // Read-only so browser tests can assert a flight leaves a trail (M15).

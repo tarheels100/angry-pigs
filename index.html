@@ -96,7 +96,12 @@
       display: block;
       min-width: 0;
       width: 100%;
+      /* In a fixed-height flex column, children shrink below their content height, which clipped
+         the row text (M27 follow-up). Rows keep their natural height and the scrollbar scrolls. */
+      flex-shrink: 0;
+      min-height: 26px;
     }
+    .editor-scroll > *, .editor-pieces > * { flex-shrink: 0; }
     /* M24: the panel is grouped into labelled sections, each with a hint line, and every
        control carries a hover tooltip through its `title` attribute. */
     .editor-section {

@@ -89,6 +89,15 @@ The panel cannot mark anything on the stage, so M27 adds a thin overlay layer
 The cursor itself stays a plain arrow for every tool: exotic CSS cursors (`copy`, `nesw-resize`) were
 hard to see, so the tint of the dot is what tells you which tool is active.
 
+A press is mapped through the renderer's **shake offset**. The frame is drawn shifted by that offset
+while `camera.screenToWorld` deliberately is not (aiming must not bend mid-shake), so the editor
+subtracts the offset before mapping: the point you press is the mark you see. Before this, the dot
+and the resize grab sat up to 9 screen pixels left of the cursor, which is why the vertical edges
+were easy to grab and the horizontal ones were not.
+
+The piece list scrolls inside a fixed height, and rows keep their natural height (`flex-shrink: 0`);
+in a fixed-height flex column they used to compress and clip their own text.
+
 ## The palette
 
 The palette is grouped the way a level is built: **Structure**, **Targets**, **Backdrop**. Pick a

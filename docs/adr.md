@@ -682,6 +682,11 @@ tilted bar flat. The cause was a unit mismatch, not the editor: `LevelObject.ang
 - **Conditional buttons sit in their own section**, and the pieces and parameters sections scroll
   inside fixed heights, so selecting something no longer moves the panel around.
 - **`Ctrl+Z` is undo**, next to `u`.
+- **Editor presses undo the shake offset; camera mapping stays shake-free.** The renderer translates
+  the frame by `shakeOffset()`, so a press mapped through plain `screenToWorld` lands up to 9 screen
+  pixels off the mark the user aimed at — horizontal edges of a handle went missing while vertical
+  ones grabbed (the offset is smaller on y). `editorPoint()` in `src/main.ts` subtracts the offset
+  before mapping; aiming keeps the unshifted mapping so a shake cannot bend the aim.
 
 Consequence: turning does what the UI says, settle lays a turned bar flat (measured: a beam authored
 at 4° rests at 3.6°), hitboxes match what is drawn, rotated pieces resize, and `window.__editor`

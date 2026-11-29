@@ -71,6 +71,22 @@
   DOM overlay, so presses that land on it never reach the canvas. Pieces under it move from the
   piece list.
 
+### Second human pass (after `e9a1a3b`)
+
+- **Piece rows clipped.** The pieces list is a fixed-height flex column, and flex children shrink
+  below their content height, so every row was compressed and its text unreadable. `.editor-piece`
+  now has `flex-shrink: 0` and `min-height: 26px`, plus `.editor-scroll > *`/`.editor-pieces > *`
+  shrinking off. Browser test asserts a row's `clientHeight >= 24` and `scrollHeight <= clientHeight`.
+- **Horizontal handles were hard to grab; the dot sat left of the cursor.** The renderer translates
+  the whole frame by `camera.shakeOffset()` while `screenToWorld` ignores it, so editor marks and
+  presses were displaced by up to 9 screen px — mostly in x (`sin(phase)`), less in y (0.6x).
+  `editorPoint()` in `src/main.ts` subtracts the offset before mapping. Camera mapping stays
+  shake-free on purpose, so a shake cannot bend the aim. Measured in `tests/fx.test.ts`: mapping a
+  drawn point without undoing the offset lands off the mark; with it, on it. Browser test 35
+  displaces the view and asserts the handle drawn under the cursor is the one grabbed.
+- **Gates after the follow-up:** `npm run check` green (215 headless tests), `npm run test:browser`
+  35/35, `npm run check:determinism` 144 combos / 0 mismatches.
+
 ## State for resuming
 
 Branch `main`. Constants: `HANDLE_PX = 14`, outline tints place `#6ef3ff`, move `#ffd28a`,

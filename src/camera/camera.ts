@@ -128,6 +128,9 @@ export function createCamera(view: Viewport, world: WorldExtent): CameraApi {
       return { x: c.x + (p.x - pos.x) * zoom, y: c.y + (p.y - pos.y) * zoom };
     },
     screenToWorld(p) {
+      // Note: the renderer translates the frame by `shakeOffset()`; mapping here is shake-free on
+      // purpose, because aiming uses it and a shake must not bend the aim. Anything that has to
+      // line up with what is *drawn* subtracts the offset itself (see the editor wiring, M27).
       const c = center();
       return { x: pos.x + (p.x - c.x) / zoom, y: pos.y + (p.y - c.y) / zoom };
     },

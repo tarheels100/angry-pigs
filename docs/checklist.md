@@ -383,4 +383,7 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
 - [x] `Ctrl+Z` undoes, next to `u`; palette includes `ball` so digit slots line up with the buttons.
 - [x] Gates: `npm run check` green (214 headless tests), `npm run test:browser` 35/35, `npm run
       check:determinism` 144 combos / 0 mismatches.
+- [x] M27 follow-up: piece rows keep their height in the scrolling list (`flex-shrink: 0`, asserted
+      ≥ 24px and unclipped in the browser test), and editor presses undo the renderer's shake offset
+      so the grab lands on the painted handle rather than up to 9px left of the cursor.
 - [ ] Sound design still needs a human ear (M25); the editor's feel has now had one pass.

@@ -1125,6 +1125,16 @@ test('the editor outlines the piece it selected and shows its edge handles (M27)
     const outlined = await overlayPaint(page, { x: 900, y: 500 }, 90);
     assert.ok(outlined.cyan > 0, `the selection outline is painted (cyan pixels: ${outlined.cyan})`);
 
+    // The piece list scrolls, but a row keeps its full height instead of shrinking to fit.
+    const rows = await page.evaluate(() => {
+      const list = document.querySelector('.editor-pieces');
+      const row = list?.firstElementChild;
+      return row ? { height: row.clientHeight, content: row.scrollHeight, listHeight: list.clientHeight } : null;
+    });
+    assert.ok(rows, 'the piece list is rendered');
+    assert.ok(rows.height >= 24, `a piece row is tall enough to read: ${rows.height}px`);
+    assert.ok(rows.content <= rows.height + 1, `the row text is not clipped: ${rows.content} vs ${rows.height}`);
+
     // Resize mode paints a handle on each of the piece’s own edges.
     await page.keyboard.press('g');
     const resizing = await page.evaluate(() => window.__editor.overlay());
@@ -1144,9 +1154,30 @@ test('the editor outlines the piece it selected and shows its edge handles (M27)
     const grown = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
     assert.ok(grown.w > 30, `the handle drag widened the piece: w=${grown.w}`);
 
+    // The renderer translates the whole frame by the shake offset, so a press has to be mapped
+    // through it: with the view displaced, the handle you point at is still the handle you grab.
+    await page.evaluate(() => window.__camera.shake(1));
+    const shaken = await page.evaluate(() => ({
+      handles: window.__editor.overlay().handles,
+      shake: window.__camera.shakeOffset(),
+    }));
+    assert.ok(Math.abs(shaken.shake.x) + Math.abs(shaken.shake.y) > 0, 'the view is displaced');
+    const rightWhileShaken = shaken.handles.find((h) => h.edge === 'right');
+    const drawnAt = await screenOf(page, { x: rightWhileShaken.x, y: rightWhileShaken.y });
+    // The frame is drawn shifted by the shake offset, so that is where the handle actually is.
+    const shakenAt = { x: drawnAt.x + shaken.shake.x, y: drawnAt.y + shaken.shake.y };
+    await page.mouse.move(shakenAt.x, shakenAt.y);
+    await page.mouse.down();
+    assert.match(await hudText(page), /dragging the right edge/, 'a press grabs the handle where it is drawn, not where the unshaken map puts it');
+    await page.mouse.up();
+
     // A quarter turn is a quarter turn, and the turned piece is resizable along its own axes.
     await page.keyboard.press('v');
-    const centre = await screenOf(page, { x: grown.x, y: grown.y });
+    const centre = await page.evaluate(() => {
+      const piece = window.__editor.draft().pieces.find((p) => p.kind === 'block');
+      const point = window.__camera.worldToScreen({ x: piece.x, y: piece.y });
+      return { x: point.x + document.getElementById('stage').getBoundingClientRect().x, y: point.y + document.getElementById('stage').getBoundingClientRect().y };
+    });
     await page.mouse.click(centre.x, centre.y);
     await page.keyboard.press('Shift+.');
     const turned = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));

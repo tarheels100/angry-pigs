@@ -81,6 +81,25 @@ test('shake is capped and never affects world coordinates', () => {
   assert.equal(camera.position().x, 800, 'shake does not pan the camera');
 });
 
+test("undoing the renderer's shake offset lands a press on the drawn point (M27)", () => {
+  const camera = createCamera(viewport, { width: 1600, height: 900 });
+  const world = { x: 900, y: 500 };
+  const plain = camera.worldToScreen(world);
+  assert.deepEqual(camera.screenToWorld(plain), world, 'mapping is shake-free by default');
+
+  camera.shake(1);
+  camera.update(1 / 60);
+  const shake = camera.shakeOffset();
+  assert.ok(Math.abs(shake.x) + Math.abs(shake.y) > 0, 'the view is displaced');
+  // The frame is drawn shifted, so the mark at `world` appears at plain + shake. Undoing the
+  // offset in the press mapping puts the grab on the mark the user aimed at.
+  const drawn = { x: plain.x + shake.x, y: plain.y + shake.y };
+  const adjusted = camera.screenToWorld({ x: drawn.x - shake.x, y: drawn.y - shake.y });
+  assert.deepEqual({ x: Math.round(adjusted.x), y: Math.round(adjusted.y) }, world, 'a press grabs the mark the user sees');
+  const naive = camera.screenToWorld(drawn);
+  assert.notDeepEqual({ x: Math.round(naive.x), y: Math.round(naive.y) }, world, 'without undoing the offset it lands off the mark');
+});
+
 test('debug overlay paints entity bounds and counters', () => {
   const theme = createPlaceholderTheme();
   const camera = createCamera(viewport, { width: 1600, height: 900 });
