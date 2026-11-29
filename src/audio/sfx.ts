@@ -30,6 +30,8 @@ export interface AudioContextLike {
   currentTime: number;
   /** Real contexts report this; music playback refuses to start before it is running. */
   readonly state: 'running' | 'suspended' | 'closed';
+  /** Real contexts can be resumed from a user gesture; test doubles may omit it. */
+  resume?(): Promise<void> | void;
 }
 
 export type AudioContextFactory = () => AudioContextLike | null;
@@ -139,9 +141,11 @@ export function createSfx(factory: AudioContextFactory = browserAudio): Sfx {
 }
 
 function resume(ctx: AudioContextLike): void {
-  const c = ctx as unknown as { resume?: () => void | Promise<unknown> };
   try {
-    c.resume?.();
+    const result = ctx.resume?.();
+    // Browsers reject a resume that did not originate in a user gesture. The music engine
+    // retries after the next gesture; an unhandled rejection here would only obscure that.
+    if (result instanceof Promise) result.catch(() => undefined);
   } catch {
     /* a rejected resume is not a reason to crash the game loop */
   }

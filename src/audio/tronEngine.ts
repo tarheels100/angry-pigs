@@ -48,7 +48,8 @@ export interface MusicInfo {
 }
 
 export interface MusicEngineOptions {
-  /** The AudioContext a pointer gesture unlocked. Null or suspended means stay silent
+  /** The AudioContext a pointer gesture unlocked. Null stays silent; a suspended real
+   * context is resumed by Tone.start() when a start follows a user gesture
    * (docs/adr.md D40 keeps this contract from the previous player).
    */
   getContext?: () => AudioContextLike | null;
@@ -185,6 +186,8 @@ class TronMusicEngine {
 
   // state
   private contextFactory: (() => AudioContextLike | null) | null = null;
+  /** The native context already wrapped by Tone. Re-wrapping it starts a second Tone context. */
+  private boundContext: AudioContextLike | null = null;
   private outputDb = MIX.masterDb;
   private chain: Promise<void> = Promise.resolve();
   private running = false;
@@ -314,20 +317,26 @@ class TronMusicEngine {
 
   private async _start(stageId: string): Promise<void> {
     this.failure = null;
-    // No gesture yet means no running context: stay silent rather than fighting the browser
-    // policy or hanging on a promise the player never triggers.
     const context = this.contextFactory?.();
-    if (context) {
-      if (context.state !== 'running') return;
-      // Bind the shared context before building nodes, so voices live on the unlocked one.
+    if (context && context !== this.boundContext) {
+      // A closed context cannot be recovered. A suspended real context can: Tone.start()
+      // resumes it when this call follows a user gesture.
+      if (context.state === 'closed') return;
+      if (context.state !== 'running' && !context.resume) return;
+      // Bind the shared context once, before building any nodes. Calling setContext again for
+      // the same native context creates a second Tone context; the old transport then keeps
+      // running beside the new one and both schedulers advance the arrangement at once.
       Tone.setContext(context as unknown as Parameters<typeof Tone.setContext>[0]);
+      this.boundContext = context;
     }
     await Tone.start(); // must originate from a user gesture the first time
     // Headless (plain node) has no audio context, so nothing can be scheduled: bail out silently,
     // the same way the previous player did. The browser test is where scheduling is proven.
     if (this.contextStateRaw() !== 'running') return;
     await this.ensureBuilt();
-    if (this.running) await this._stop(0.25);
+    // Keep the old arrangement audible while it fades. The next recipe starts only after the
+    // old transport has stopped, so the two tracks never share the master fade.
+    if (this.running) await this._stop(0.35);
 
     const def = STAGES[stageId] ?? STAGES['stage-01']!;
     this.stage = def;
@@ -357,10 +366,12 @@ class TronMusicEngine {
 
   private async _stop(fade: number): Promise<void> {
     if (!this.running) return;
-    this.running = false;
+    // Leave the scheduler running during the fade so the old track fades musically rather
+    // than being cut off at the first silent 16th.
     this.master.gain.cancelScheduledValues(Tone.now());
     this.master.gain.rampTo(0, fade);
     await sleep(fade * 1000 + 40);
+    this.running = false;
     const tr = Tone.getTransport();
     tr.stop();
     if (this.eventId !== null) tr.clear(this.eventId);
