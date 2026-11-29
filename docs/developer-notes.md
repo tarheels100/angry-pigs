@@ -17,7 +17,10 @@ Todo list and other notes to map out work still needed to be done.
 
 | Developer | Agent | Description |
 | :---: | :---: | --- |
-| ☐ | ☑[^audio-1] | Current **music systems** looks to use only vanilla Web Audio without any helper library.  The result is very poor music composition.  The agent should try using Tone.js + Tonal libraries together to form a more competent music system. |
+| ☑ | ☑[^audio-1] | Current **music systems** looks to use only vanilla Web Audio without any helper library.  The result is very poor music composition.  The agent should try using Tone.js + Tonal libraries together to form a more competent music system. |
+| ☐ | ☐ | Music sounds great right after reloading the page and enabling music.  However, after a level transition, the timing of the notes seems completely thrown off and they sound out of time with each other.  It seems like only a full reload of the page fixes it. |
+| ☐ | ☐ | When transitioning between levels, the music should fade out and then back in with the next track. |
+| ☐ | ☐ | If music is enabled in options and the page is reloaded, the option remains, but music does not play.  The option has to be turned off then back on to get music. |
 
 [^audio-1]: Implemented in commit `426190b` (milestone M22, docs/adr.md D40) and rebuilt in M25
     (docs/adr.md D45). Pitch grammar and arrangement are **recipes** in `src/audio/tronStages.ts`
