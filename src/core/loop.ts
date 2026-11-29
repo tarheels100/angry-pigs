@@ -19,6 +19,8 @@ export interface Loop {
   advance(seconds: number): void;
   start(): void;
   stop(): void;
+  /** Whether the frame loop is live. A stopped loop means the stage is held (docs/adr.md D35). */
+  running(): boolean;
   stepsTaken(): number;
 }
 
@@ -81,5 +83,6 @@ export function createLoop(options: LoopOptions): Loop {
       rafId = 0;
     },
     stepsTaken: () => steps,
+    running: () => running,
   };
 }

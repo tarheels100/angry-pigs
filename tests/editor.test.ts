@@ -105,6 +105,9 @@ interface EditorFixture {
   closes: () => number;
   settles: () => number;
   tools: EditorTool[];
+  /** Canvas repaints the editor asked for (M29): the loop is stopped while editing, so the marks
+   * on the stage only move when the editor requests a frame. */
+  repaints: () => number;
   /** What the fake game reports after a settle; a test fills it before pressing `s`.
    * Ids follow the loader's scheme: `static-i`, `block-n`, `ball-n`, `bird-n`.
    */
@@ -117,6 +120,7 @@ function makeEditor(): EditorFixture {
   const settleBodies: SettledBody[] = [];
   let closed = 0;
   let settled = 0;
+  let repaints = 0;
   const messages: string[] = [];
   const tools: EditorTool[] = [];
   const deps: EditorDeps = {
@@ -128,10 +132,11 @@ function makeEditor(): EditorFixture {
     stageDefs: () => LEVELS,
     onMessage: (text) => messages.push(text),
     onTool: (tool) => { tools.push(tool); },
+    onRepaint: () => { repaints += 1; },
   };
   const mount = fakeNode('div');
   const editor = createEditor(deps, mount as unknown as HTMLElement);
-  return { editor, mount, previews, messages, closes: () => closed, settles: () => settled, tools, settleBodies };
+  return { editor, mount, previews, messages, closes: () => closed, settles: () => settled, tools, repaints: () => repaints, settleBodies };
 }
 
 /** The last message the editor sent to the HUD. */
@@ -193,8 +198,9 @@ describe('level editor UI (M23)', () => {
     editor.setTool('select');
     editor.pointerDown({ x: 300, y: 140 });
     const widthRow = fieldRow(mount, 'width')!;
-    for (let i = 0; i < 80; i++) widthRow.children[2]!.click();
-    assert.equal((editor.selection()[0] as BlockPiece).w, 600);
+    // The ceiling is the stage's own width allowance (M29), and the stepper reaches it.
+    for (let i = 0; i < 120; i++) widthRow.children[2]!.click();
+    assert.equal((editor.selection()[0] as BlockPiece).w, 1200, 'a block can be stepped to the field max');
   });
 
   test('a press in place mode puts the armed piece down and previews the level', () => {
@@ -680,6 +686,19 @@ describe('level editor UI (M23)', () => {
     assert.ok(previews.length > 0, 'the opened stage is previewed in the game');
   });
 
+  test('the editor adopts the stage the world holds (M29)', () => {
+    const { editor, previews } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    assert.equal(editor.selection().length, 1, 'the placed block is selected');
+    editor.adoptStage(LEVELS[2]!);
+    assert.equal(editor.draft().name, LEVELS[2]!.name, 'the draft became the loaded stage');
+    assert.equal(editor.selection().length, 0, 'adopting a stage clears the selection');
+    assert.equal(editor.overlay().selected.length, 0, 'no outline stays lit after adopting');
+    assert.ok(previews.length > 0, 'the adopted stage is previewed in the game');
+  });
+
   test('keys outside the editor are left to the game', () => {
     const { editor } = makeEditor();
     editor.open();
@@ -701,5 +720,53 @@ describe('level editor UI (M23)', () => {
     editor.pointerDown({ x: 900, y: 860 }); // inside the ground slab (footprint 840..880)
     assert.match(lastMessage(messages), /piece list/, 'slabs move from the list, not the stage');
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'static')!.y, 860, 'the slab did not move');
+  });
+
+  test('the stage marks follow the selection, not the last frame (M29)', () => {
+    const { editor, repaints } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.pointerDown({ x: 500, y: 140 });
+    editor.setTool('select');
+    const before = repaints();
+    editor.pointerDown({ x: 300, y: 140 });
+    assert.equal(editor.overlay().selected.length, 1, 'one piece is selected');
+    assert.ok(repaints() > before, 'selecting repaints the stage, so the outline moves');
+    editor.pointerDown({ x: 1200, y: 400 });
+    assert.equal(editor.overlay().selected.length, 0, 'pressing empty ground clears the selection');
+    assert.ok(repaints() > before, 'clearing repaints too, so no stale outline stays lit');
+  });
+
+  test('hover moves the crosshair without touching a piece (M29)', () => {
+    const { editor, repaints } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 300, y: 140 });
+    const before = editor.draft().pieces.map((p) => pieceAnchor(p));
+    const painted = repaints();
+    editor.pointerHover({ x: 760, y: 520 });
+    assert.deepEqual(editor.overlay().pointer, { x: 760, y: 520 }, 'the crosshair follows the cursor');
+    assert.ok(repaints() > painted, 'a hover repaints, so the dot is where the cursor is');
+    assert.deepEqual(editor.draft().pieces.map((p) => pieceAnchor(p)), before, 'hover never moves a piece');
+  });
+
+  test('a group gets one material decision (M29)', () => {
+    const { editor, mount, messages } = makeEditor();
+    editor.open();
+    editor.key('1');                 // block
+    editor.pointerDown({ x: 300, y: 140 });
+    editor.key('3');                 // shelter (key order follows PIECE_KINDS: 1 block, 2 stack, 3 hut)
+    editor.pointerDown({ x: 700, y: 860 });
+    assert.ok(editor.key('a', { ctrl: true }), 'Ctrl+A selects the whole stage');
+    const stone = findButton(mount, (text) => text === 'stone');
+    assert.ok(stone, 'the popup offers one material choice for the group');
+    stone!.click();
+    const pieces = editor.draft().pieces;
+    assert.equal((pieces.find((p) => p.kind === 'block') as BlockPiece).material, 'stone');
+    const hut = pieces.find((p) => p.kind === 'hut') as unknown as Record<string, string>;
+    assert.equal(hut.columns, 'stone', "the shelter's legs take it");
+    assert.equal(hut.roof, 'stone', 'and its roof');
+    assert.match(lastMessage(messages), /stone/);
   });
 });

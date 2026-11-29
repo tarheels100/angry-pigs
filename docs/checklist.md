@@ -419,3 +419,35 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
 - [x] Overlay outlines every selected piece, not one.
 - [x] Gates: `npm run check` green (224 headless tests), `npm run test:browser` 36/36, `npm run
       check:determinism` 144 combos / 0 mismatches.
+
+## M29 — outlines and crosshair follow the pointer, camera and hold survive the menu (D49)
+
+- [x] The editor **requests a frame** whenever its own state changes (`onRepaint` in `EditorDeps`):
+      selection, hover, drag preview, undo. Reported bug: everything stayed highlighted after opening a
+      shipped stage, and the highlight did not follow the selection — the panel had changed, the canvas
+      had not. Asserted headless (repaint count rises on select and clear) and in browser test 39: cyan
+      outline pixels at the selected piece, zero at the unselected one, zero after clearing.
+- [x] The **crosshair follows the cursor**: `PointerSource.onHover` fires on pointer moves with no
+      button held, and the editor feeds it to the pointer dot and repaints. Aiming still ignores hover.
+      Browser test 39 asserts the dot lands within 40 world units of the hovered point.
+- [x] **Camera framing persists while editing**: `levelLoaded` skips `setWorld`/`fitZoom` while the
+      editor is open and restores the framing once on close. Browser test 39 zooms, pans, then drags a
+      piece and asserts zoom and camera position are unchanged.
+- [x] **Menu over editing keeps the hold**: `closeOverlay()` starts the loop only when the editor is
+      closed; overlay keys win over editor keys (`Escape` closes the menu, digits pick a stage); picking
+      a stage closes editing before loading. Browser test 39 asserts `running() === false` after resume,
+      no simulation step advanced, and the placed block's anchor did not move.
+- [x] Reopening the panel **adopts the stage on screen** after a menu stage pick (`adoptStage`), so the
+      piece list matches the canvas. Browser test 39 asserts the draft name is `stage-04` after picking 4.
+- [x] **One material decision for a group**: the popup's shared row sets the material field of every
+      selected piece that has one. Asserted headless and in browser test 39 on an adopted shipped stage
+      (`Ctrl+A`, one `stone` press, every material field reads `stone`).
+- [x] **Digit keys follow `PIECE_KINDS`** (1 block … 9 bird, 10 scenery, 11 static) and every palette
+      button prints its key. Before M29 the keys followed the palette grouping, so `3` armed a ball.
+- [x] **Size caps raised, and bounded by the frame**: width to 1200 (block) and 2200 (span, scenery);
+      centred height to 900; floor-standing legs, piers, and screen to 780. Measured with
+      `scratch/big-size-probe.ts`: a 1200x900 slab settles at y 374; the roof beam of a 780-tall
+      shelter settles at y 50 (at 840 it settled at y −10, off-frame); a 2200-wide deck settles at
+      y 825 with the pig under it standing.
+- [x] Gates: `npm run check` green (228 headless tests), `npm run test:browser` 39/39, `npm run
+      check:determinism` 144 combos / 0 mismatches.

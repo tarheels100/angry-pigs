@@ -16,6 +16,11 @@ export interface PointerSource {
   onDown(handler: (canvasPoint: Vec2, button: number) => void): () => void;
   /** Only fires while a button is held, i.e. during a drag. */
   onMove(handler: (canvasPoint: Vec2) => void): () => void;
+  /**
+   * Moves with no button held (M29). Aiming never follows these; the level editor uses them so its
+   * crosshair tracks the cursor instead of freezing at the last press.
+   */
+  onHover(handler: (canvasPoint: Vec2) => void): () => void;
   onUp(handler: (canvasPoint: Vec2) => void): () => void;
   /** Interrupted gesture (pointercancel); the caller should discard the aim. */
   onCancel(handler: (canvasPoint: Vec2) => void): () => void;
@@ -25,10 +30,10 @@ export interface PointerSource {
   dispose(): void;
 }
 
-type Gesture = 'down' | 'move' | 'up' | 'cancel';
+type Gesture = 'down' | 'move' | 'hover' | 'up' | 'cancel';
 
 export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
-  const handlers: Record<Gesture, Array<(p: Vec2, button: number) => void>> = { down: [], move: [], up: [], cancel: [] };
+  const handlers: Record<Gesture, Array<(p: Vec2, button: number) => void>> = { down: [], move: [], hover: [], up: [], cancel: [] };
   let activePointer: number | null = null;
 
   function point(e: PointerEvent): Vec2 {
@@ -84,8 +89,12 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       type: 'pointermove',
       handler: (e) => {
         // Hovering must not aim; only the held pointer counts as a drag.
-        if (!own(e as PointerEvent)) return;
-        fire('move', point(e as PointerEvent), (e as PointerEvent).button);
+        if (own(e as PointerEvent)) {
+          fire('move', point(e as PointerEvent), (e as PointerEvent).button);
+          return;
+        }
+        // With nothing held this is a hover: reported, but never as a drag (M29).
+        if (activePointer === null) fire('hover', point(e as PointerEvent), (e as PointerEvent).button);
       },
     },
     {
@@ -118,6 +127,7 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
   return {
     onDown: (h) => subscribe('down', h),
     onMove: (h) => subscribe('move', h),
+    onHover: (h) => subscribe('hover', h),
     onUp: (h) => subscribe('up', h),
     onCancel: (h) => subscribe('cancel', h),
     pressed: () => activePointer !== null,
@@ -125,6 +135,7 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
       for (const { type, handler } of internal) canvas.removeEventListener(type, handler);
       handlers.down = [];
       handlers.move = [];
+      handlers.hover = [];
       handlers.up = [];
       handlers.cancel = [];
       release();

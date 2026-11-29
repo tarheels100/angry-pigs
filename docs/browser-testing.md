@@ -104,3 +104,11 @@ Implemented as Option A: `tests/browser/harness.mjs` + `tests/browser/game.brows
   A frame can also be *looked at*: vision works through the strata
   provider (`docs/pushes/vision-model-setup.md`), which makes screenshot review a judgment layer,
   not a pass condition. Never assert on a model's description of a screenshot.
+- M29 proves the claims that only a stopped world can break, in one test: the outline **moves** with a
+  selection (cyan pixel count at the selected piece, zero at the other), the outline **stops** being
+  drawn after clearing the selection, the pointer dot follows a hover with no button held, zoom and
+  pan survive a move drag (`window.__camera.zoom()` and `.position()` compared before and after), and
+  a menu opened over editing resumes **back into the held stage** (`window.__running() === false`,
+  `window.__steps()` does not advance, and the placed block's anchor is unchanged). Points are chosen
+  away from the editor panel and the selection popup, because DOM chrome over the canvas swallows the
+  press — that is a real interaction fact, not a test artifact.

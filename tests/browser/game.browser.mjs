@@ -1458,3 +1458,133 @@ test('a stage picked from the title screen performs its own recipe (M25)', async
     await page.waitForFunction(() => window.__music.playing() === false, null, { timeout: 4000 });
   });
 });
+
+test('the editor repaints its marks, keeps the camera, and survives the menu (M29)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    // Two blocks in the air, placed where the editor panel does not cover the canvas.
+    await page.keyboard.press('1');
+    const first = await screenOf(page, { x: 1150, y: 420 });
+    await page.mouse.click(first.x, first.y);
+    const second = await screenOf(page, { x: 1500, y: 420 });
+    await page.mouse.click(second.x, second.y);
+    await page.waitForFunction(
+      () => window.__editor.draft().pieces.filter((p) => p.kind === 'block').length === 2,
+      null,
+      { timeout: 2000 },
+    );
+
+    // Select mode outlines exactly one piece, and the frame repaints to show it.
+    await page.keyboard.press('Escape'); // Escape picks the select tool (M28)
+    await page.mouse.click(first.x, first.y);
+    await page.waitForFunction(() => window.__editor.overlay().selected.length === 1, null, { timeout: 1500 });
+    const lit = await overlayPaint(page, { x: 1150, y: 420 }, 90);
+    const unlit = await overlayPaint(page, { x: 1500, y: 420 }, 90);
+    assert.ok(lit.cyan > 0, `the selected piece is outlined (cyan pixels: ${lit.cyan})`);
+    assert.equal(unlit.cyan, 0, 'the piece you did not select is not highlighted');
+
+    // A press on empty ground clears the selection, and the old outline stops being drawn.
+    // The point sits below the selection popup and right of the panel, so the canvas receives it.
+    const blank = await screenOf(page, { x: 1500, y: 700 });
+    await page.mouse.click(blank.x, blank.y);
+    await page.waitForFunction(() => window.__editor.overlay().selected.length === 0, null, { timeout: 1500 });
+    const cleared = await overlayPaint(page, { x: 1150, y: 420 }, 90);
+    assert.equal(cleared.cyan, 0, 'no stale outline stays lit after clearing the selection');
+
+    // The crosshair follows the cursor with no button held.
+    const hover = await screenOf(page, { x: 1300, y: 300 });
+    await page.mouse.move(hover.x, hover.y, { steps: 3 });
+    const dot = await page.evaluate(() => window.__editor.overlay().pointer);
+    assert.ok(dot && Math.abs(dot.x - 1300) < 40 && Math.abs(dot.y - 300) < 40, `the crosshair follows the cursor: ${JSON.stringify(dot)}`);
+
+    // Zoom and pan right (away from the panel), then move a piece: the author's framing survives.
+    const beforeZoom = await page.evaluate(() => ({ zoom: window.__camera.zoom(), pos: window.__camera.position() }));
+    await page.mouse.wheel(0, -240);
+    const zoomed = await page.evaluate(() => ({ zoom: window.__camera.zoom(), pos: window.__camera.position() }));
+    assert.ok(zoomed.zoom > beforeZoom.zoom, `the wheel zoomed while editing: ${beforeZoom.zoom} -> ${zoomed.zoom}`);
+    const panFrom = await screenOf(page, { x: 1400, y: 700 });
+    await page.mouse.move(panFrom.x, panFrom.y);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(panFrom.x + 120, panFrom.y - 40, { steps: 4 });
+    await page.mouse.up({ button: 'right' });
+    const panned = await page.evaluate(() => ({ zoom: window.__camera.zoom(), pos: window.__camera.position() }));
+    assert.ok(Math.abs(panned.pos.x - zoomed.pos.x) > 20, `the right button panned the view: ${JSON.stringify(zoomed.pos)} -> ${JSON.stringify(panned.pos)}`);
+
+    await page.keyboard.press('v'); // move tool
+    const pieceScreen = await screenOf(page, { x: 1150, y: 420 });
+    await page.mouse.click(pieceScreen.x, pieceScreen.y);
+    await page.waitForFunction(() => window.__editor.overlay().selected.length === 1, null, { timeout: 1500 });
+    const dragTo = await screenOf(page, { x: 1150, y: 520 });
+    await page.mouse.move(pieceScreen.x, pieceScreen.y);
+    await page.mouse.down();
+    await page.mouse.move(dragTo.x, dragTo.y, { steps: 6 });
+    await page.mouse.up();
+    const afterDrag = await page.evaluate(() => ({
+      zoom: window.__camera.zoom(),
+      pos: window.__camera.position(),
+      y: window.__editor.selection()[0]?.y,
+    }));
+    assert.equal(afterDrag.zoom, panned.zoom, 'a move drag does not re-fit the camera');
+    assert.deepEqual(afterDrag.pos, panned.pos, 'the pan survives a move drag');
+    assert.ok(afterDrag.y !== undefined && afterDrag.y > 460, `the block followed the drag: y ${afterDrag.y}`);
+
+    // The menu on top of editing, then resume: the stage stays held, nothing falls.
+    const stepsBefore = await page.evaluate(() => window.__steps());
+    const heightBefore = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block')?.y);
+    await page.evaluate(() => window.__menu.open('title'));
+    await page.waitForFunction(() => window.__menu.kind() === 'title', null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => window.__running()), false, 'the menu holds the stage');
+    await page.evaluate(() => window.__menu.resume());
+    await page.waitForFunction(() => window.__menu.kind() === null, null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => window.__running()), false, 'resume returns to editing, not to physics');
+    assert.equal(await page.evaluate(() => window.__editor.isOpen()), true, 'the editor stays open through the menu');
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.__steps()), stepsBefore, 'no simulation step ran after resuming into the editor');
+    assert.equal(
+      await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block')?.y),
+      heightBefore,
+      'the placed block did not fall or break',
+    );
+
+    // Escape while the menu is open closes the menu; the editor's keys are not reached.
+    await page.evaluate(() => window.__menu.open('title'));
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.__menu.kind()), null, 'Escape closes the menu while editing');
+    assert.equal(await page.evaluate(() => window.__editor.isOpen()), true, 'the editor stayed open through Escape');
+
+    // Picking a stage from the menu leaves the editor and plays that stage.
+    await page.evaluate(() => window.__menu.open('title'));
+    await page.waitForFunction(() => window.__menu.kind() === 'title', null, { timeout: 2000 });
+    await page.keyboard.press('4');
+    await page.waitForFunction(() => !window.__editor.isOpen() && window.__menu.kind() === null, null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => window.__running()), true, 'the picked stage plays');
+    const adopted = await page.evaluate(() => {
+      window.__editor.open();
+      return window.__editor.draft().name;
+    });
+    assert.equal(adopted, 'stage-04', 'reopening the editor adopts the stage on screen');
+
+    // One material decision for the whole group, in the real popup.
+    await page.evaluate(() => window.__editor.key('a', { ctrl: true }));
+    const applied = await page.evaluate(() => {
+      const popup = document.querySelector('.editor-selection');
+      const buttons = popup ? Array.from(popup.querySelectorAll('button')) : [];
+      const stone = buttons.find((b) => b.textContent === 'stone');
+      if (!stone) return { found: false, materials: [] };
+      stone.click();
+      const keys = ['material', 'columns', 'roof', 'screen', 'beam', 'deck'];
+      return {
+        found: true,
+        materials: window.__editor.draft().pieces.flatMap((p) =>
+          keys.flatMap((k) => (k in p ? [String(p[k])] : [])),
+        ),
+      };
+    });
+    assert.ok(applied.found, 'the popup offers one material choice for the selection');
+    assert.ok(applied.materials.length > 0, 'the adopted stage has material-bearing pieces');
+    assert.ok(applied.materials.every((m) => m === 'stone'), `every selected piece became stone: ${applied.materials.join(',')}`);
+  });
+});

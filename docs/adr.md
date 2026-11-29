@@ -732,3 +732,48 @@ Consequence: a stage can be built by dragging a group rather than one piece at a
 reachable, and the panel stops rearranging under the user. Gates: 224 headless tests, 36 browser tests
 (new test 36 asserts multi-select, group move/resize, duplicate offsets, popup fit, pan, wheel zoom),
 144 determinism combos with 0 mismatches. See `docs/pushes/M28-editor-selection-and-camera.md`.
+
+## D49 (M29) — editing owns the frame: repaint on state change, camera and hold survive menus
+
+Five reports came in at once: a shipped stage looked "everything highlighted" and the highlight did
+not follow the selection; the crosshair sat somewhere other than where the pointer was; zooming or
+panning and then moving a piece reset the view; opening the menu while editing and pressing Resume
+let physics run, so arranged pieces fell and broke; and a selected group had no shared material
+control. All five came from the same fact as D46: **while the editor is open nothing runs** — no loop,
+no scheduler, no camera update — so every thing the screen shows has to be re-drawn on demand, and
+every path that resumes has to know who is in charge.
+
+- **Repaint is the editor's responsibility.** `EditorDeps` gained `onRepaint`, called whenever the
+  editor's own state changes (selection, hover, drag preview, undo). The panel updating its DOM is not
+  enough: the outline and the pointer dot live on the canvas, and the last repaint's state is exactly
+  what stays on screen. Stale outlines were not a rendering bug — they were a missing repaint.
+- **Hover is a separate gesture.** `PointerSource.onHover` fires on pointer moves with no button held.
+  Aiming still ignores hover (M6: the aim follows the drag, not the mouse), but the editor feeds hover
+  into its pointer dot and repaints, so the crosshair is where the cursor is.
+- **`levelLoaded` reframes only outside editing.** A preview is an ordinary load, so the camera's
+  re-fit ran on every placement and threw the author's zoom away. `src/main.ts` keeps an `editing`
+  flag: while it is set the load handler records the bounds but does not touch zoom or position; on
+  close the framing is restored once.
+- **Resume returns to whoever was interrupted.** `closeOverlay()` starts the loop only when the editor
+  is closed; a menu opened over editing is dismissed back into the held stage. Overlay keys take
+  precedence over editor keys, so `Escape` closes the menu rather than switching the editor's tool,
+  and a digit picks a stage instead of picking a palette piece. Picking a stage from the menu ends
+  editing first — that stage settles and plays — and the next `open` adopts it, so the panel never
+  describes a stage the canvas no longer holds (`adoptStage`). Restart and next-stage keys close the
+  editor before loading, for the same reason.
+- **A group gets one material decision.** The popup adds a shared row that sets the material field of
+  every selected piece that has one (block/stack/ball material, hut legs/roof/screen, tower roof,
+  platform legs/beam, bridge piers/deck). It appears only when at least two pieces are selected, since
+  a single piece already has its own field in the popup.
+- **Vertical caps stop at the frame.** Widths run to the stage width (2200); a centred piece caps at
+  `STAGE_HEIGHT` (900); a piece standing on the floor caps its legs, piers, and screen at
+  `VERTICAL_MAX = GROUND_TOP - 60` (780). Measured with `scratch/big-size-probe.ts`: an 840-tall
+  column's roof beam settled at y −10, outside the frame, while the 780 cap settles it at y 50. See
+  `docs/tuning.md`.
+
+Consequence: the editor is a stopped world with an explicit redraw contract, and the menu and the
+editor are two holders of the same pause rather than two things that both start the loop. Gates: 228
+headless tests, 39 browser tests (new test 39 asserts outline follows selection, no stale outline,
+crosshair follows hover, camera keeps zoom/pan through a move drag, menu → resume leaves the stage
+held, and one material press sets the group), 144 determinism combos with 0 mismatches. See
+`docs/pushes/M29-editor-highlight-crosshair-camera-and-menu.md`.

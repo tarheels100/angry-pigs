@@ -326,3 +326,25 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | drag measurement | press at world y 780, drag to 600 → anchor lands at 600 | `dragSnapshot` in `src/ui/editor.ts` | before the fix the same drag landed at 330, because each pointer move added its own delta to the current position instead of rebuilding from the press-time draft |
 | group resize | three 30-wide blocks, one edge pulled 60 → all three 90 | `resizeByDelta` + browser test 36 | "the resize amount applies to all" measured, not assumed |
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
+
+
+## M29 — size caps, and what the stage itself bounds (docs/adr.md D49)
+
+M29 raised the authoring caps again and then measured where a body can actually live. The stage is
+2200 x 900 (`WORLD`), the ground surface sits at `GROUND_TOP = 840`, and `loadLevel()` rejects a body
+whose centre is outside the bounds, so a height cap above the frame is not usable.
+
+| constant | value | where | reason / measurement |
+| --- | --- | --- | --- |
+| block width | 4 … **1200** (was 600) | `PIECE_FIELDS.block.w` | wide enough to be a wall in one piece; a 1200-wide metal slab dropped from y 300 settles at y 374 (scratch/big-size-probe.ts) |
+| block height | 4 … **900** (`STAGE_HEIGHT`, was 1200) | `PIECE_FIELDS.block.h` | a 1200-tall block cannot fit the frame at all; the 900 slab settles at y 374, resting on the ground |
+| structure widths | 20 … **1200** (`STRUCTURE_MAX`) | hut/tower `width` | horizontal parts keep the 1200 cap |
+| leg, pier, screen heights | 20 … **780** (`VERTICAL_MAX = GROUND_TOP - 60`, was 1200) | `PIECE_FIELDS.*.height`, `legHeight`, `screenHeight` | a floor-standing structure at 840 tall put its roof beam at y −10 after settling (off-frame); with 60 units of headroom the same beam settles at y 50 |
+| beam / deck span | 20 … **2200** (`SPAN_MAX = WORLD.width`) | platform/bridge `span` | a deck as wide as the stage settles at y 825 and the pig under it survives |
+| scenery width | 10 … **2200** (`ART_MAX`) | `PIECE_FIELDS.prop.w` | backdrop art can fill the frame horizontally |
+| scenery height | 10 … **900** (`STAGE_HEIGHT`, was 2200) | `PIECE_FIELDS.prop.h` | scenery above the frame is invisible; art is not exempt from the bounds |
+| ball / bird radius | 3 … 300 / 4 … 160 | `PIECE_FIELDS.ball.r` / `.bird.r` | diameter stays inside the frame |
+| shared material measurement | three pieces selected, one `stone` press → every material field reads `stone` | `sharedMaterialRow` in `src/ui/editor.ts` | asserted headless and in browser test 39 on an adopted shipped stage |
+
+The probe cases are `block 1200x900 dropped`, `beam 1200x20 on 40x780 columns`, and
+`beam 2200x30 in the air`: all bodies finite, all pigs standing, nothing tunnelled through the floor.

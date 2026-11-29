@@ -1,5 +1,6 @@
 import type { LevelDef } from '../levels/index.ts';
 import {
+  MATERIAL_CHOICES,
   PIECE_FIELDS,
   PIECE_KINDS,
   PIECE_LABELS,
@@ -133,6 +134,12 @@ export interface EditorDeps {
   onTool?(tool: EditorTool): void;
   /** Current camera zoom, so handle hit-testing is measured in *screen* pixels (M27). */
   viewZoom?(): number;
+  /**
+   * Redraw the stage marks (outline, handles, pointer) without reloading the level (M29). The loop
+   * is stopped while editing, so a selection or hover that rebuilds nothing would otherwise leave
+   * the previous frame's marks on screen.
+   */
+  onRepaint?(): void;
 }
 
 export interface LevelEditor {
@@ -149,6 +156,8 @@ export interface LevelEditor {
   pointerDown(point: { x: number; y: number }, mods?: KeyMods): void;
   /** A canvas move while editing: the dragged piece follows the pointer. */
   pointerMove(point: { x: number; y: number }): void;
+  /** A canvas move with no button held: moves the pointer mark only, never a piece (M29). */
+  pointerHover(point: { x: number; y: number }): void;
   /** The press ended: the drag's final position is committed. */
   pointerUp(): void;
   /** Keys while editing. Returns true when the editor consumed the key. */
@@ -157,6 +166,8 @@ export interface LevelEditor {
   overlay(): EditorOverlayState;
   /** The selected pieces, in draft order (M28). Every tool acts on these. */
   selection(): Piece[];
+  /** Make the draft a copy of the stage that is currently loaded (M29), clearing the selection. */
+  adoptStage(def: LevelDef): void;
   draft(): Draft;
   /** Level JSON for the edited stage, ready to paste into `src/levels/lXX.ts`. */
   exportJson(): string;
@@ -181,7 +192,9 @@ const PREVIEW_THROTTLE_MS = 60;
 
 /** The palette, grouped the way a level is built: structure, then targets, then backdrop. */
 const PALETTE_GROUPS: { title: string; hint: string; kinds: PieceKind[] }[] = [
-  // The flattened order is the digit-key order: 1 block, 2 stack, 3 ball, 4 hut … 10 static.
+  // The digit keys follow `PIECE_KINDS`, not this grouping: 1 block, 2 stack, 3 hut, 4 tower,
+  // 5 platform, 6 bridge, 7 wall, 8 ball, 9 bird, 10 prop, 11 static. Each palette button shows its
+  // own key, so the shortcut the user reads is the shortcut that works.
   { title: 'Structure', hint: 'blocks, balls, and built shapes; every one can be lifted, turned, and dragged', kinds: ['block', 'stack', 'ball', 'hut', 'tower', 'platform', 'bridge', 'wall'] },
   { title: 'Targets', hint: 'the birds the stage must kill', kinds: ['bird'] },
   { title: 'Backdrop', hint: 'art and immovable slabs; scenery never carries the level', kinds: ['prop', 'static'] },
@@ -365,7 +378,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     if (now - lastPreviewAt >= PREVIEW_THROTTLE_MS) {
       lastPreviewAt = now;
       preview();
+      return;
     }
+    // Between previews the stage is not rebuilt, so the overlay still has to redraw: the outline and
+    // the pointer dot follow the drag even while the world is waiting (M29).
+    deps.onRepaint?.();
   }
 
   /** A drag mutation: the draft changes without another undo entry, and previews on a throttle. */
@@ -417,6 +434,10 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     renderLauncher();
     renderDraftActions();
     renderReport();
+    // The marks on the stage come from the current selection, so every panel redraw repaints them.
+    // Before this, the last frame's outlines stayed lit while the panel said something else was
+    // selected (M29).
+    if (open) deps.onRepaint?.();
   }
 
   function renderTool(): void {
@@ -443,7 +464,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       row.className = 'editor-row';
       for (const kind of group.kinds) {
         const index = PIECE_KINDS.indexOf(kind) + 1;
-        const shortcut = index <= 9 ? ` [${index}]` : '';
+        const shortcut = ` [${index}]`;
         row.appendChild(
           button(`${PIECE_LABELS[kind] ?? kind}${shortcut}`, armed === kind ? 'editor-arm is-active' : 'editor-arm', () => {
             armed = kind;
@@ -485,6 +506,22 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   function selection(): Piece[] {
     const wanted = new Set(selectedIds);
     return draft.pieces.filter((p) => wanted.has(p.id));
+  }
+
+  /**
+   * Make the draft a copy of the stage that is actually loaded (M29). The panel's "open stage" button
+   * and a stage picked from the menu while editing both go through here, so the panel never describes
+   * a stage the canvas no longer holds.
+   */
+  function adoptStage(def: LevelDef): void {
+    draft = draftFromDef(def);
+    selectedIds = [];
+    draggingIds = [];
+    dragOrigin = null;
+    dragSnapshot = null;
+    resizing = null;
+    history.length = 0;
+    commit(clone(draft));
   }
 
   /** Pick one piece. `add` (Shift+press) toggles it into the existing selection instead. */
@@ -567,6 +604,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       grid.className = 'editor-fields';
       grid.appendChild(sharedSizeRow('width', 'x', MULTI_STEP));
       grid.appendChild(sharedSizeRow('height', 'y', MULTI_STEP));
+      // One material decision for the whole group (M29): "make everything stone" is one press.
+      grid.appendChild(sharedMaterialRow());
       popup.appendChild(grid);
     }
     appendRotation(pieces[0]!, pieces.length);
@@ -583,6 +622,44 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       hint.textContent = 'the tools act on all of them: v drags the group, g pulls one edge and every piece takes that amount';
       popup.appendChild(hint);
     }
+  }
+
+  /**
+   * The shared material row for a multi-selection (M29). A press sets every material field of every
+   * selected piece — a shelter's legs, roof and screen wall all become the chosen material. Pieces
+   * with no material field (birds, scenery, slabs) keep what they are.
+   */
+  function sharedMaterialRow(): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'editor-row';
+    const label = document.createElement('div');
+    label.className = 'editor-field-label';
+    label.textContent = 'material';
+    label.title = 'material for every selected piece at once; the parts a structure is built from all take it';
+    row.appendChild(label);
+    const built = selection().filter((p) => materialKeys(p).length > 0).length;
+    const skipped = selection().length - built;
+    for (const mat of MATERIAL_CHOICES) {
+      row.appendChild(button(mat, 'editor-step', () => {
+        commit({
+          ...draft,
+          pieces: draft.pieces.map((p) => (selectedIds.includes(p.id) ? withMaterial(p, mat) : p)),
+        });
+        deps.onMessage(`edit: ${built} piece(s) are now ${mat}${skipped > 0 ? `; ${skipped} selected piece(s) have no material` : ''}`);
+      }, `make every selected piece ${mat}: glass breaks easiest, metal last`));
+    }
+    return row;
+  }
+
+  /** The fields of a piece that hold a material — the ones whose vocabulary is `MATERIAL_CHOICES`. */
+  function materialKeys(piece: Piece): string[] {
+    return (PIECE_FIELDS[piece.kind] ?? []).filter((f) => f.choices === MATERIAL_CHOICES).map((f) => f.key);
+  }
+
+  function withMaterial(piece: Piece, mat: string): Piece {
+    let next = piece;
+    for (const key of materialKeys(piece)) next = withParam(next, key, mat);
+    return next;
   }
 
   /**
@@ -819,15 +896,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     stagesLabel.title = 'Load a bundled stage as a draft. Builder structures arrive as their expanded blocks, so re-exporting reproduces the level.';
     draftSection.body.appendChild(stagesLabel);
     deps.stageDefs().forEach((def) => {
-      stagesRow.appendChild(button(`open ${def.name}`, 'editor-action', () => {
-        draft = draftFromDef(def);
-        selectedIds = [];
-        draggingIds = [];
-        dragOrigin = null;
-        dragSnapshot = null;
-        history.length = 0;
-        commit(clone(draft));
-      }, `edit a copy of ${def.name}`));
+      stagesRow.appendChild(button(`open ${def.name}`, 'editor-action', () => adoptStage(def), `edit a copy of ${def.name}`));
     });
     draftSection.body.appendChild(stagesRow);
   }
@@ -1021,6 +1090,13 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       pointer = point;
       if (resizing) resizeTo(point);
       else dragTo(point);
+      deps.onRepaint?.();
+    },
+    pointerHover(point: { x: number; y: number }): void {
+      if (!open) return;
+      // Hover moves the crosshair only. A drag needs a held press, which `pointerDown` recorded.
+      pointer = clampToDraft(draft, point);
+      deps.onRepaint?.();
     },
     pointerUp(): void {
       // The pointer dot keeps the last position (M27): it marks where the author is working,
@@ -1077,7 +1153,9 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       if (key === ',' || key === '<') { rotateSelected(mods.shift ? -QUARTER : -TURN); return true; }
       if (key === '.' || key === '>') { rotateSelected(mods.shift ? QUARTER : TURN); return true; }
       const digit = Number(key);
-      if (Number.isInteger(digit) && digit >= 1 && digit <= PALETTE_GROUPS.flatMap((g) => g.kinds).length) {
+      // Keys follow `PIECE_KINDS`, and every palette button prints its key (M29), so a shortcut is
+      // never a surprise.
+      if (Number.isInteger(digit) && digit >= 1 && digit <= PIECE_KINDS.length) {
         armed = PIECE_KINDS[digit - 1]!;
         setTool('place');
         deps.onMessage(`edit: placing ${PIECE_LABELS[armed]} — press the stage`);
@@ -1103,6 +1181,9 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     selection(): Piece[] {
       return selection();
+    },
+    adoptStage(def: LevelDef): void {
+      adoptStage(def);
     },
     exportJson(): string {
       return draftToJson(draft);

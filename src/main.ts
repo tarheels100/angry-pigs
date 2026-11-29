@@ -18,7 +18,7 @@ import { createDebris } from './fx/debris.ts';
 import { createSfx } from './audio/sfx.ts';
 import { createMusicEngine, type MusicEngine } from './audio/tronEngine.ts';
 import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts';
-import { WORLD, LEVELS, levelAt, loadLevel } from './levels/index.ts';
+import { WORLD, LEVELS, levelAt, loadLevel, type LevelDef } from './levels/index.ts';
 import { draftFromJson, draftToJson, pieceAnchor, type Draft, type Piece } from './levels/draft.ts';
 import { createEditor, TOOL_CURSORS, type EditorTool } from './ui/editor.ts';
 import { createEditorOverlay } from './ui/editorOverlay.ts';
@@ -55,6 +55,10 @@ if (!canvas || !hudEl || !appEl) {
   const renderer = createRenderer(canvas, theme);
   const hud = createHud(hudEl);
   let camera: CameraApi = createCamera(renderer.viewport(), WORLD);
+  /** The bounds of the level currently loaded, used to reframe when the editor closes (M29). */
+  let loadedBounds = WORLD;
+  /** Whether the editor holds the simulation; gameplay paths leave the camera alone while it does. */
+  let editing = false;
 
   /** Paint one frame. Assigned once the systems exist; `refit` and the paused title screen
    * both need it, because resizing clears the canvas and a paused loop repaints nothing. */
@@ -75,6 +79,12 @@ if (!canvas || !hudEl || !appEl) {
   window.addEventListener('resize', refit);
 
   let levelIndex = 0;
+  /**
+   * A stage loaded from somewhere other than the editor while editing was open (M29). The next
+   * time the panel opens it starts from this stage, so the panel never describes a stage the
+   * canvas no longer holds.
+   */
+  let adoptOnOpen: LevelDef | null = null;
   /** Set when a cleared stage should advance; the timer is cleared by manual actions. */
   let advanceTimer: number | null = null;
 
@@ -117,14 +127,19 @@ if (!canvas || !hudEl || !appEl) {
       advanceTimer = null;
     }
     levelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
-    game.loadLevel(loadLevel(levelAt(levelIndex)));
+    const def = levelAt(levelIndex);
+    game.loadLevel(loadLevel(def));
     hud.setLevel(levelLabel(levelIndex));
   }
 
   // Subscribe before constructing the game, so the first level's load event is seen.
   bus.on('levelLoaded', (e) => {
+    loadedBounds = e.bounds;
+    // While the editor holds the stage the author's framing is the point: a preview load must not
+    // re-fit the view and throw away their zoom and pan (M29). Framing is restored when the editor
+    // closes.
+    if (editing) return;
     camera.setWorld(e.bounds);
-    camera.setZoom(camera.fitZoom());
     hud.setBest(hudBest(save.best(e.levelId)));
     hud.message(`${e.name} — ${e.ammo} pigs · drag to aim, release to fire`);
   });
@@ -266,6 +281,8 @@ if (!canvas || !hudEl || !appEl) {
       settle: () => void;
       pointerDown: (point: { x: number; y: number }, mods?: { shift?: boolean; ctrl?: boolean }) => void;
       pointerMove: (point: { x: number; y: number }) => void;
+      /** A move with no button held: moves the crosshair only (M29). */
+      pointerHover: (point: { x: number; y: number }) => void;
       pointerUp: () => void;
       /** The selected pieces (M28), so browser tests can assert multi-select, copy, and group resize. */
       selection: () => Piece[];
@@ -274,6 +291,17 @@ if (!canvas || !hudEl || !appEl) {
       draft: () => Draft;
       exportJson: () => string;
     };
+    /**
+     * The menu overlays (M29 seam): opening and resuming them while the editor is open is what
+     * decides whether the simulation stays held.
+     */
+    __menu?: {
+      open: (kind: 'title' | 'options') => void;
+      resume: () => void;
+      kind: () => 'title' | 'options' | null;
+    };
+    /** Whether the simulation loop is stepping. `false` means the stage is held (D46, M29). */
+    __running?: () => boolean;
   };
 
   bus.on('levelLoaded', (e) => {
@@ -354,6 +382,10 @@ if (!canvas || !hudEl || !appEl) {
         hud.setLevel(levelLabel(levelIndex));
         hud.message(null);
         canvas.style.cursor = '';
+        // Leaving the editor reframes the stage: the pan and the zoom were authoring tools, and
+        // playing wants the whole stage on screen (M29).
+        camera.setWorld(loadedBounds);
+        editing = false;
         loop.start();
         repaint?.();
       },
@@ -391,6 +423,10 @@ if (!canvas || !hudEl || !appEl) {
       },
       // Handle grab distance is measured in screen pixels, so it needs the live zoom.
       viewZoom: () => camera.zoom(),
+      // The loop is stopped while editing, so the marks on the stage only move when this repaints:
+      // a selection, a hover, or a drag between previews redraws the frame without rebuilding the
+      // world (M29).
+      onRepaint: () => repaint?.(),
     },
     appEl,
   );
@@ -400,7 +436,6 @@ if (!canvas || !hudEl || !appEl) {
    * through a closure because the camera object is re-created on every resize.
    */
   const editorOverlay = createEditorOverlay({ zoom: () => camera.zoom() });
-  let lastEditorRepaint = 0;
 
   /**
    * Open the editor. Editing is a hold, not a play: the loop stops, so nothing moves, falls, or
@@ -408,7 +443,16 @@ if (!canvas || !hudEl || !appEl) {
    * extended to level editing in D46).
    */
   function openEditor(): void {
+    // Opening the editor while a menu is on screen is allowed — the menu is dismissed by resume,
+    // which returns to editing (M29). A second open does nothing.
+    if (editor.isOpen()) return;
+    editing = true;
     loop.stop();
+    // A stage picked from the menu while editing becomes the draft (M29).
+    if (adoptOnOpen) {
+      editor.adoptStage(adoptOnOpen);
+      adoptOnOpen = null;
+    }
     editor.open();
     repaint?.();
   }
@@ -462,17 +506,19 @@ if (!canvas || !hudEl || !appEl) {
         repaint?.();
         return;
       }
-      // A held press moves the selected piece; the drag commits on release (M24).
+      // A held press moves the selected piece; the drag commits on release (M24). The editor
+      // repaints through its own onRepaint dep, so the outline and the dot follow the drag (M29).
       editor.pointerMove(editorPoint(p));
-      // The loop is stopped while editing (D46), so the pointer dot only moves if this repaints.
-      const now = performance.now();
-      if (now - lastEditorRepaint > 40) {
-        lastEditorRepaint = now;
-        repaint?.();
-      }
       return;
     }
     game.dragAim(camera.screenToWorld(p));
+  });
+  /**
+   * With no button held the pointer only moves the editor's crosshair (M29). Aiming never follows
+   * hover, so this reaches the editor only while it is open.
+   */
+  pointer.onHover((p) => {
+    if (editor.isOpen() && !panFrom) editor.pointerHover(editorPoint(p));
   });
   pointer.onUp(() => {
     if (editor.isOpen()) {
@@ -504,6 +550,9 @@ if (!canvas || !hudEl || !appEl) {
   });
 
   hud.onRestart(() => {
+    // Restarting loads a level with its warmup window, so it has to be a decision to leave the
+    // editor rather than a surprise inside it (M29).
+    if (editor.isOpen()) editor.close();
     game.restart();
     hud.message(null);
   });
@@ -537,8 +586,7 @@ if (!canvas || !hudEl || !appEl) {
     themes: () => listThemes().map((id) => ({ id, name: getTheme(id).name })),
     options: () => options,
     pickStage: (index) => {
-      loadLevelIndex(index);
-      closeOverlay();
+      stageFromMenu(index);
     },
     changeOptions: (next) => {
       applyOptions(next);
@@ -555,9 +603,10 @@ if (!canvas || !hudEl || !appEl) {
     // through this callback; the keyboard path calls closeOverlay() directly.
     onClose: () => {
       hud.message(null);
-      loop.start();
-      // Resuming the title screen is a user gesture too, and is often the first one after a
-      // reload with the music option already enabled.
+      // A menu opened while the editor was open is a pause on top of a pause: resuming it returns
+      // to editing, and the simulation stays held (M29).
+      if (!editor.isOpen()) loop.start();
+      else repaint?.();
       unlockAudio();
     },
   });
@@ -570,8 +619,23 @@ if (!canvas || !hudEl || !appEl) {
 
   function closeOverlay(): void {
     screens.hide();
-    loop.start();
+    // Same rule as the overlay's close callback: an open editor keeps the hold (M29).
+    if (!editor.isOpen()) loop.start();
     unlockAudio();
+  }
+
+  /**
+   * Choosing a stage from the menu (button or digit key) leaves the editor: the edit is committed
+   * and settled, then the chosen stage is loaded and played (M29). Loading a level underneath an
+   * open editor would leave the panel describing a stage the world no longer holds.
+   */
+  function stageFromMenu(index: number): void {
+    // Editing ends first, so the picked stage settles and plays rather than waiting under a menu,
+    // and the next open starts from the stage that is now on screen (M29).
+    if (editor.isOpen()) editor.close();
+    loadLevelIndex(index);
+    adoptOnOpen = levelAt(index);
+    if (screens.openKind() !== null) closeOverlay();
   }
 
   hud.onMenu(() => openOverlay('title'));
@@ -597,7 +661,9 @@ if (!canvas || !hudEl || !appEl) {
     // "close and play" button leave; Escape switches to the select tool).
     const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
     shiftHeld = e.shiftKey;
-    if (editor.isOpen() && editor.key(mods.ctrl ? e.key.toLowerCase() : e.key, mods)) return;
+    // A menu on screen owns the keyboard; the editor's keys only apply when no overlay is open
+    // (M29), so Escape closes the menu instead of switching the editor's tool.
+    if (screens.openKind() === null && editor.isOpen() && editor.key(mods.ctrl ? e.key.toLowerCase() : e.key, mods)) return;
     switch (e.key) {
       case 'e':
         openEditor();
@@ -610,13 +676,18 @@ if (!canvas || !hudEl || !appEl) {
         break;
       }
       case 'r':
+        // Loading a level runs its warmup window, so these leave the editor rather than dropping
+        // gravity on an editing session (M29).
+        if (editor.isOpen()) editor.close();
         game.restart();
         hud.message(null);
         break;
       case 'n':
+        if (editor.isOpen()) editor.close();
         loadLevelIndex(levelIndex + 1);
         break;
       case 'p':
+        if (editor.isOpen()) editor.close();
         loadLevelIndex(levelIndex - 1);
         break;
       case 'm':
@@ -640,10 +711,7 @@ if (!canvas || !hudEl || !appEl) {
       case '5':
       case '6': {
         const index = Number(e.key) - 1;
-        if (index < LEVELS.length) {
-          loadLevelIndex(index);
-          if (screens.openKind() !== null) closeOverlay();
-        }
+        if (index < LEVELS.length) stageFromMenu(index);
         break;
       }
       case 'F2':
@@ -752,6 +820,7 @@ if (!canvas || !hudEl || !appEl) {
     settle: () => editor.settle(),
     pointerDown: (point, mods) => editor.pointerDown(point, mods),
     pointerMove: (point) => editor.pointerMove(point),
+    pointerHover: (point) => editor.pointerHover(point),
     pointerUp: () => editor.pointerUp(),
     selection: () => editor.selection().map((p) => ({ ...p, x: pieceAnchor(p).x, y: pieceAnchor(p).y })),
     key: (key, mods) => editor.key(key, mods),
@@ -761,6 +830,13 @@ if (!canvas || !hudEl || !appEl) {
   };
   // Steps taken, so a browser probe can tell "not stepping" from "stepping, nothing moving".
   debug.__steps = () => loop.stepsTaken();
+  // The loop's running flag, so a test can assert a menu opened while editing keeps the hold (M29).
+  debug.__running = () => loop.running();
+  debug.__menu = {
+    open: (kind) => openOverlay(kind),
+    resume: () => closeOverlay(),
+    kind: () => screens.openKind(),
+  };
   // Options are asserted across a reload by the browser test (M19).
   debug.__options = () => options;
 

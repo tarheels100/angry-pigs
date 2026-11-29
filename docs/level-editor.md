@@ -70,6 +70,38 @@ The editor stops the loop, so the camera needs its own input path (`src/main.ts`
 Zoom and pan change only the view. They do not touch the draft, and a piece is still grabbed by its
 own drawn shape, so a press means the same thing at any zoom.
 
+**The view is not re-framed while editing.** A preview is an ordinary level load, and the load handler
+normally re-fits the camera to the level; while the panel is open that re-fit is skipped, so zooming
+or panning and then moving a piece keeps the framing you chose. The framing is restored once, when the
+editor closes.
+
+## Who holds the pause: the menu and the editor
+
+The editor and the menu both hold the same simulation, and resuming goes back to whoever was
+interrupted (docs/adr.md D49):
+
+- Opening the **menu** over editing does not start the loop. **Resume** dismisses the menu and returns
+  to editing with the stage still held, so pieces you placed in the air stay in the air — they do not
+  fall or break.
+- Keys go to the menu first while it is open: `Escape` closes the menu, and digits pick a stage rather
+  than arming a palette piece.
+- Picking a stage from the menu **ends editing** — that stage settles and plays — and the next time the
+  panel opens it adopts that stage (`adoptStage`), so the panel never lists pieces the canvas no longer
+  holds. Restart and next-stage do the same: editing closes, then the level loads.
+- `E` on the HUD or keyboard opens the panel; a second press while it is already open does nothing.
+
+## What the screen redraws
+
+Nothing runs while editing, so the canvas only changes when something asks for a frame. The editor
+requests one whenever its own state changes — selection, hover, a drag preview, an undo — which is
+what makes outlines and the pointer dot follow what you just did instead of showing the last frame's
+answer.
+
+The pointer dot tracks the **cursor**, not a held button: `PointerSource.onHover` reports moves with
+no button held and the editor repaints them (throttled). Aiming still ignores hover — the aim follows
+a drag, never the mouse — so the crosshair on the stage and the aim line are different things on
+purpose.
+
 ## Where a piece sits
 
 Every piece has an **anchor**, and the anchor is free — it is wherever you pressed, not the floor.
@@ -120,22 +152,30 @@ its own axes rather than the screen's:
 ### Size limits
 
 The limits are wide enough to build a real stage out of single pieces, and every field stays positive
-so physics stays valid (`SIZE_MIN` is the shared floor in `src/levels/draft.ts`):
+so physics stays valid (`SIZE_MIN` is the shared floor in `src/levels/draft.ts`). Widths run to the
+stage width; heights stop at the frame, because `loadLevel()` rejects a body outside the bounds
+(`scratch/big-size-probe.ts`, `docs/tuning.md`):
 
 | field | min | max |
 | --- | --- | --- |
-| block width / height | 4 | 600 |
-| ball, bird radius | 4 | 200 |
-| stack / tower count | 1 | 12 | block height 4..200 |
-| shelter column width | 4 | 120 | lintel 4..240, roof 16..320, screen 10..240 |
-| beam length | 20 | 900 | leg height 20..400 |
-| bridge deck length (span) | 60 | 2400 | deck thickness 8..120, pier height 20..400 |
-| wall width / height | 10 | 1600 | course height 8..200 |
-| platform width / height | 20 | 2400 |
-| scenery width / height | 20 | 1600 |
+| block width | 4 | 1200 |
+| block height | 4 | 900 (`STAGE_HEIGHT`) |
+| ball radius | 3 | 300 |
+| bird radius | 4 | 160 |
+| stack / tower count | 1 | 24 / 14 | block height 4..400, storey height 10..600 |
+| shelter inside width | 20 | 1200 | leg height and screen height 20..780 |
+| tower width | 20 | 1200 | leg height 20..780 |
+| platform / bridge span | 20 / 40 | 2200 (`WORLD.width`) | leg and pier height 20..780 |
+| wall course | 4 | 600 each | 1..24 courses, 1..12 columns |
+| scenery width | 10 | 2200 | height 10..900 |
+| static slab width / height | 20 | 2200 / 900 |
 
-Both steppers and edge drags reach the limits; the drag path is what makes a 600-wide block or a
-long bridge deck practical, since typing a value into a field is slow.
+A piece standing on the floor caps its legs, piers, and screen at **780** (`VERTICAL_MAX`,
+`GROUND_TOP - 60`): at 840 the roof beam of a maximum-height shelter settled at y −10, off the frame;
+with 60 units of headroom it settles at y 50.
+
+Both steppers and edge drags reach the limits; the drag path is what makes a 1200-wide block or a
+full-width deck practical, since typing a value into a field is slow.
 
 ## What the stage shows about the edit
 
@@ -170,16 +210,18 @@ piece with its button or its digit key. `1`..`9` map over the kinds in order:
 | 2 | stack | a vertical pile of blocks (`blocks` counts them) |
 | 3 | shelter | columns + lintel + roof + a screen wall |
 | 4 | tower | legs, glass storeys, roof |
-| 5 | beam + legs | a beam on N supports |
+| 5 | platform | a beam on N supports |
 | 6 | bridge | a deck across a span with piers under it |
-| 7 | barrier wall | a stacked wall in front of a shelter |
+| 7 | wall | a stacked barrier wall |
 | 8 | ball | a circle, centred on the pressed point |
 | 9 | bird | a target bird — silhouette and facing included |
-| — | scenery | tree, ridge, plinth; never carries the level (rule 7) |
-| — | platform (static) | immovable ground or wall slab |
+| 10 | scenery | tree, ridge, plinth; never carries the level (rule 7) |
+| 11 | platform (static) | immovable ground or wall slab |
 
-Digit keys arm the first nine pieces; the palette buttons arm the last two, which no digit can
-reach.
+The digit keys follow `PIECE_KINDS` order (`src/levels/draft.ts`), **not** the order the palette is
+grouped in, and every palette button prints its own key so the shortcut you read is the shortcut that
+works. Before M29 the keys followed the grouping, so pressing `3` armed a ball while the panel said
+shelter.
 
 A new draft starts with the ground and the launcher's plinth, so the first thing a blank stage
 needs is a bird and some structure.
@@ -197,6 +239,10 @@ The popup holds the controls for the selection. With one piece it is grouped int
 - **Size & material** — `label − +` rows: one button pair per parameter, the label naming the value
   it changes (width, height, counts, material). With several pieces selected a `− +` row applies the
   same amount to each piece's own field.
+- **Material for the whole group** — with two or more pieces selected the popup adds one row of
+  material buttons that sets the material of **every** selected piece that has one: block/stack/ball
+  material, shelter legs/roof/screen, tower roof, platform legs/beam, bridge piers/deck. One press
+  retunes a whole arrangement; pieces with no material field are left alone.
 - **Placement**: `centre height` / `base height` / `perch height`, and `rotate` for turnable kinds.
 - **Turn** — `⟲ ⟳` step 15° (`,` `.`), `Shift+, Shift+.` quarter-turn 90°, `⊥ straighten`.
 - **Copy** duplicates the selection onto the pointer; **delete** removes it. Delete also sits in the

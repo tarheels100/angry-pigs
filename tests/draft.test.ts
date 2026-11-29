@@ -224,11 +224,12 @@ describe('draft model (M23)', () => {
 
   test('resizing clamps to the field limits', () => {
     const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as BlockPiece;
-    assert.equal(resizePiece(block, 'right', { x: 4000, y: 800 }).w, 600, 'width stops at the widened field max (M28)');
+    assert.equal(resizePiece(block, 'right', { x: 4000, y: 800 }).w, 1200, 'width stops at the field max (M29)');
     assert.equal(resizePiece(block, 'right', { x: 886, y: 800 }).w, 4, 'width stops at the field min');
     const ball = { ...defaultPiece('ball', 900, 'ba1'), y: 800 } as BallPiece;
     assert.equal(resizePiece(ball, 'right', { x: 940, y: 800 }).r, 40, 'a ball takes the drag distance as its radius');
-    assert.equal(resizePiece(ball, 'right', { x: 980, y: 800 }).r, 80, 'and stops at the field max');
+    assert.equal(resizePiece(ball, 'right', { x: 980, y: 800 }).r, 80, 'a ball grows by the drag distance');
+    assert.equal(resizePiece(ball, 'right', { x: 4000, y: 800 }).r, 300, 'and stops at the field max (M29)');
   });
 
   test('a structure grows by the drag distance and keeps its base line', () => {
@@ -348,7 +349,7 @@ describe('group gestures for the editor (M28)', () => {
     assert.equal(grown.w, 60, 'the other piece takes the same amount');
     assert.equal(grown.x, 420, 'a shared delta does not move a piece');
     assert.equal(resizeByDelta(b!, '', 30), b, 'a piece with no field on that axis is left alone');
-    assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'right')!, 5000) as BlockPiece).w, 600, "the ceiling is the piece's own field");
+    assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'right')!, 5000) as BlockPiece).w, 1200, "the ceiling is the piece's own field (M29)");
     assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'top')!, -5000) as BlockPiece).h, 4, 'and so is the floor');
   });
 
