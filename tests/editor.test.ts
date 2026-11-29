@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { LevelDef } from '../src/levels/index.ts';
 import { LEVELS } from '../src/levels/index.ts';
 import { createEditor, type EditorDeps, type EditorTool } from '../src/ui/editor.ts';
-import { emptyDraft, pieceAnchor, type SettledBody } from '../src/levels/draft.ts';
+import { emptyDraft, pieceAnchor, PIECE_KINDS, PIECE_LABELS, type BlockPiece, type SettledBody } from '../src/levels/draft.ts';
 
 /**
  * Fake DOM for the editor panel (M23). The panel only uses createElement, appendChild,
@@ -68,6 +68,12 @@ function withDocument(): void {
   };
 }
 
+function collect(node: FakeNode, className: string): FakeNode[] {
+  const found = node.className === className ? [node] : [];
+  for (const child of node.children) found.push(...collect(child, className));
+  return found;
+}
+
 function findButton(node: FakeNode, match: (text: string) => boolean): FakeNode | null {
   for (const child of node.children) {
     if (child.tagName === 'button' && match(child.textContent)) return child;
@@ -79,6 +85,16 @@ function findButton(node: FakeNode, match: (text: string) => boolean): FakeNode 
 
 function titleOf(node: FakeNode): string {
   return (node as unknown as { title: string }).title ?? '';
+}
+
+/** A parameter row: `label − +`. The label is a span, so the buttons are found by position. */
+function fieldRow(node: FakeNode, label: string): FakeNode | null {
+  for (const child of node.children) {
+    if (child.className === 'editor-field' && child.children[0]?.textContent.startsWith(label)) return child;
+    const nested = fieldRow(child, label);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 interface EditorFixture {
@@ -231,7 +247,7 @@ describe('level editor UI (M23)', () => {
     // A press in the middle selects instead of grabbing, and says so.
     editor.pointerDown({ x: 900, y: 800 });
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'block')!.w, 30, 'a middle press did not resize');
-    assert.match(lastMessage(messages), /closer to an edge/, 'a middle press explains itself');
+    assert.match(lastMessage(messages), /edge squares/, 'a middle press explains itself');
     editor.pointerUp();
     editor.pointerUp();
     // A press near the right edge, dragged outward: the left edge stays where it was.
@@ -246,19 +262,79 @@ describe('level editor UI (M23)', () => {
     assert.equal(editor.draft().pieces.find((p) => p.kind === 'block')!.w, 30, 'the whole pull reverted');
   });
 
-  test('a turned piece is refused by the resize tool', () => {
+  test('a turned piece resizes along its own axes', () => {
     const { editor, messages } = makeEditor();
     editor.open();
     editor.key('9');
     editor.pointerDown({ x: 1200, y: 840 });
-    editor.key('3'); // the shelter slot
-    editor.pointerDown({ x: 900, y: 800 });
+    editor.key('1');
+    editor.pointerDown({ x: 900, y: 800 }); // centre 900,800: own edges 885..915 x 735..865
+    editor.pointerUp();
+    assert.ok(editor.key('.', { shift: true }), 'Shift+. is a quarter turn');
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'block')!.angle, 90, 'a 90° turn is exactly 90°');
+    assert.ok(editor.key('g'));
+    // The block's own right edge, turned 90°, is the line drawn at world y 815. Pressing it and
+    // dragging to 850 grows the block *along its own axis*, keeping its own left edge fixed.
+    editor.pointerDown({ x: 900, y: 815 });
+    assert.match(lastMessage(messages), /dragging the right edge/, 'the turned piece is grabbed, not refused');
+    editor.pointerMove({ x: 900, y: 850 });
+    editor.pointerUp();
+    const turned = editor.draft().pieces.find((p) => p.kind === 'block') as BlockPiece | undefined;
+    assert.ok(turned, 'the turned block is still in the draft');
+    assert.equal(turned.w, 65, "the piece's own width followed the drag");
+    assert.equal(turned.h, 130, 'the axis across the drag did not change');
+    const anchor = pieceAnchor(turned);
+    assert.deepEqual({ x: Math.round(anchor.x), y: Math.round(anchor.y) }, { x: 900, y: 818 }, 'the anchor slid along the turned axis');
+    assert.match(editor.exportJson(), /"w": 65/, 'the exported body carries the new width');
+    assert.match(editor.exportJson(), /"angle": 90/, 'the turn is authored in degrees');
+  });
+
+  test("pressing the painted handle square grabs the edge, even a hair outside it (M27)", () => {
+    const { editor, mount, messages } = makeEditor();
+    editor.open();
+    editor.key('1');
+    editor.pointerDown({ x: 800, y: 400 });
+    editor.pointerUp();
+    editor.setTool('resize');
+    const piece = editor.draft().pieces.find((p) => p.kind === 'block') as BlockPiece;
+    const anchor = pieceAnchor(piece);
+    // The handle sits on the edge; half of its painted square is outside the shape.
+    editor.pointerDown({ x: anchor.x + piece.w / 2 + 6, y: anchor.y });
+    assert.match(lastMessage(messages), /dragging the right edge/, 'a press on the handle square starts a resize');
+    editor.pointerUp();
+    assert.ok(editor.overlay().selected, 'the piece stays selected after the resize');
+    const panel = mount.children[0]!;
+    assert.equal(collect(panel, 'editor-dpad').length, 1, 'the arrow buttons are a d-pad, not a scattered row');
+    const arms = [...collect(panel, 'editor-arm'), ...collect(panel, 'editor-arm is-active')];
+    assert.equal(arms.length, PIECE_KINDS.length, 'one palette button per piece kind, ball included');
+    assert.ok(arms.every((b) => titleOf(b).length > 0), 'every palette button explains itself');
+    // Digit keys cover the first nine; the two backdrop pieces are only reachable from the panel.
+    for (let digit = 1; digit <= 9; digit++) {
+      assert.ok(editor.key(String(digit)), `key ${digit} is a palette slot`);
+      const active = collect(panel, 'editor-arm is-active');
+      assert.equal(active.length, 1, `key ${digit} arms exactly one piece`);
+      assert.equal(active[0]!.textContent.replace(/ \[\d+]$/, ''), PIECE_LABELS[PIECE_KINDS[digit - 1]!], `key ${digit} arms ${PIECE_KINDS[digit - 1]}`);
+    }
+    assert.ok(!editor.key('0'), 'key 0 is not a palette slot');
+  });
+
+  test('a press inside a turned piece hits the piece, not its bounding box', () => {
+    const { editor, messages } = makeEditor();
+    editor.open();
+    editor.key('1');
+    editor.pointerDown({ x: 1420, y: 700 });
     editor.pointerUp();
     editor.key('.');
-    assert.ok(editor.key('g'));
-    editor.pointerDown({ x: 900, y: 535 }); // on the top edge of the turned shelter's footprint
-    assert.match(lastMessage(messages), /cannot be resized/, 'the refusal is explained');
-    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.height, 200, 'the turned shelter kept its size');
+    editor.key('.');
+    editor.key('.'); // 45°: the bar is a diagonal, its bounding box a fat square
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'block')!.angle, 45);
+    editor.key('v');
+    // The turned bar reads as a box spanning roughly 1363..1477 x 643..757; that corner is empty stage.
+    editor.pointerDown({ x: 1365, y: 645 });
+    assert.match(lastMessage(messages), /nothing here/, 'the projected corner is not a hitbox');
+    // The bar itself, along its own axis, is selectable.
+    editor.pointerDown({ x: 1416.5, y: 696.5 });
+    assert.match(lastMessage(messages), /drag to move/, 'the drawn bar itself is selectable');
   });
 
   test('the delete tool removes the piece under the pointer', () => {
@@ -294,12 +370,16 @@ describe('level editor UI (M23)', () => {
     editor.open();
     editor.pointerDown({ x: 900, y: 800 });
     editor.pointerUp();
-    const grow = findButton(mount, (text) => text.startsWith('width') && text.endsWith('+'))!;
-    grow.click();
+    const row = fieldRow(mount, 'width')!;
+    assert.ok(row, 'the width field is a label with − and + beside it');
+    assert.equal(row.children[0]!.textContent, 'width 30', 'the value sits in the label, not on the buttons');
+    row.children[2]!.click(); // the + button
     const json = editor.exportJson();
     assert.match(json, /"w": 40/, `width stepped from 30: ${json.slice(0, 80)}`);
     assert.match(json, /"objects"/);
     assert.match(json, /"targets"/);
+    row.children[1]!.click(); // the − button
+    assert.match(editor.exportJson(), /"w": 30/, '− gives the value back');
   });
 
   test('turning a piece rotates every body it produced', () => {
@@ -314,10 +394,15 @@ describe('level editor UI (M23)', () => {
     const piece = editor.draft().pieces.find((p) => p.kind === 'hut')!;
     assert.equal(piece.angle, 15);
     assert.match(editor.exportJson(), /"angle": 15/, 'every body of the shelter arrives tilted');
-    assert.ok(editor.key(','));
-    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 0);
-    const rotate = findButton(mount, (text) => text.startsWith('rotate'))!;
-    assert.match(titleOf(rotate), /turn/i);
+    assert.ok(editor.key('.', { shift: true }), 'Shift+. turns a quarter turn');
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 105);
+    assert.ok(editor.key(','), ', turns back');
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 90);
+    const straighten = findButton(mount, (text) => text === '0°')!;
+    assert.match(titleOf(straighten), /straighten/i, 'the rotation box offers a way back to flat');
+    straighten.click();
+    assert.equal(editor.draft().pieces.find((p) => p.kind === 'hut')!.angle, 0, '0° clears the turn');
+    assert.match(editor.exportJson(), /"angle": 0|"objects"/, 'a straightened shelter exports without a tilt');
   });
 
   test('nudging the selected piece moves it without a drag', () => {
@@ -330,8 +415,41 @@ describe('level editor UI (M23)', () => {
     editor.pointerUp();
     assert.ok(editor.key('['));
     assert.equal(pieceAnchor(editor.draft().pieces.find((p) => p.kind === 'block')!).x, 890);
-    const up = findButton(mount, (text) => text === 'up')!;
-    assert.match(titleOf(up), /stack/i, 'the move buttons say they stack pieces');
+    const up = findButton(mount, (text) => text === '↑')!;
+    assert.match(titleOf(up), /stack/i, 'the d-pad says the up arrow stacks pieces');
+  });
+
+  test('Ctrl+Z undoes, and the plain z chord is left alone', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.pointerDown({ x: 700, y: 800 });
+    editor.pointerDown({ x: 1200, y: 800 });
+    assert.equal(editor.draft().pieces.length, 4);
+    assert.ok(editor.key('z', { ctrl: true }), 'Ctrl+Z is consumed while editing');
+    assert.equal(editor.draft().pieces.length, 3, 'the chord undoes the last placement');
+    assert.equal(editor.key('z'), false, 'a bare z is still the game\'s');
+    assert.equal(editor.key('z', { ctrl: true }), true);
+    assert.equal(editor.draft().pieces.length, 2, 'the chord undoes again');
+  });
+
+  test('the overlay reports selection, handles, and the pointer', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.pointerDown({ x: 900, y: 800 });
+    const selected = editor.overlay();
+    assert.equal(selected.tool, 'place');
+    assert.ok(selected.selected, 'a placed piece is outlined');
+    assert.equal(selected.selected!.piece.kind, 'block');
+    assert.deepEqual(selected.handles, [], 'handles only appear in resize mode');
+    assert.equal(selected.pointer!.x, 900, 'the pointer dot follows the press');
+    editor.key('g');
+    editor.pointerDown({ x: 913, y: 800 });
+    const resizing = editor.overlay();
+    assert.equal(resizing.handles.length, 4, 'resize mode shows four edge handles');
+    assert.equal(resizing.grabbing, 'right', 'the grabbed handle is the one being dragged');
+    editor.pointerUp();
+    editor.key('d');
+    assert.equal(editor.overlay().selected, null, 'deleting leaves nothing outlined');
   });
 
   test('settle asks the game to run gravity on the stage', () => {
@@ -340,7 +458,7 @@ describe('level editor UI (M23)', () => {
     editor.key('s');
     assert.equal(settles(), 1, 'the settle key goes through to the game');
     assert.match(lastMessage(messages), /settled/);
-    findButton(mount, (text) => text === 'settle [s]')!.click();
+    findButton(mount, (text) => text.includes('settle [s]'))!.click();
     assert.equal(settles(), 2, 'the settle button does the same thing');
   });
 
@@ -373,22 +491,35 @@ describe('level editor UI (M23)', () => {
     findButton(mount, (text) => text.startsWith('block'))!.click();
     assert.equal(editor.tool(), 'place', 'arming a piece means a press places it');
     assert.deepEqual(tools, ['place', 'move', 'place'], 'every mode change is reported');
-    assert.match(findButton(mount, (text) => text === 'place [q]')!.className, /is-active/, 'the active tool is lit');
+    assert.match(findButton(mount, (text) => text.includes('place [q]'))!.className, /is-active/, 'the active tool is lit');
   });
 
   test('the tool row and the controls explain themselves on hover', () => {
     const { editor, mount } = makeEditor();
     editor.open();
+    editor.pointerDown({ x: 1420, y: 700 });
+    editor.pointerUp(); // a selected piece, so the Selected box and its buttons exist
     for (const label of ['place [q]', 'move [v]', 'resize [g]', 'delete [x]']) {
-      const control = findButton(mount, (text) => text === label)!;
+      const control = findButton(mount, (text) => text.includes(label))!;
       assert.ok(control, `the tool row shows ${label}`);
       assert.ok(titleOf(control).length > 20, `${label} explains itself`);
     }
-    assert.match(titleOf(findButton(mount, (text) => text === 'settle [s]')!), /gravity/, 'settle says what it does');
+    assert.match(titleOf(findButton(mount, (text) => text.includes('settle [s]'))!), /gravity/, 'settle says what it does');
+    assert.match(titleOf(findButton(mount, (text) => text === '+90°')!), /quarter turn/, 'the quarter turn says what it does');
     const shelter = findButton(mount, (text) => text.startsWith('shelter'))!;
     assert.match(titleOf(shelter), /two columns/, 'the palette says what a shelter is');
     const sections = mount.children[0]!.children.filter((c) => c.className === 'editor-section');
     assert.ok(sections.length >= 5, 'the panel is grouped into sections, tools first');
+    // M27: the sections whose content changes length scroll inside a fixed height (CSS), so the
+    // panel below them never moves when a piece is selected.
+    const scrollers = mount.children[0]!.children.flatMap((s) => s.children.filter((c) => c.className === 'editor-pieces' || c.className === 'editor-scroll'));
+    assert.ok(scrollers.some((c) => c.className === 'editor-pieces'), 'the piece list scrolls inside the panel');
+    assert.ok(scrollers.some((c) => c.className === 'editor-scroll'), 'the selected box scrolls inside the panel');
+    // The panel's own layout is stable: selecting a piece never adds or removes a section.
+    const sectionsBefore = mount.children[0]!.children.length;
+    editor.pointerDown({ x: 700, y: 800 });
+    editor.pointerUp();
+    assert.equal(mount.children[0]!.children.length, sectionsBefore, 'buttons pop up inside a section, not as new panel rows');
   });
 
   test('a shipped stage opens for editing', () => {

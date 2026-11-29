@@ -129,7 +129,9 @@ function objectBody(obj: LevelObject, id: string, kind: EntityKind): BodyInit {
     material: obj.material,
     x: requireNumber(`${field}.x`, obj.x),
     y: requireNumber(`${field}.y`, obj.y),
-    angle: obj.angle ?? 0,
+    // The level format authors turns in degrees; physics and themes work in radians
+    // (docs/adr.md D47). Handing degrees to `Body.setAngle` made a 15° press turn the body 859°.
+    angle: obj.angle ? (obj.angle * Math.PI) / 180 : 0,
     ...(obj.variant ? { variant: obj.variant } : {}),
   };
   if (obj.type === 'ball') {

@@ -17,6 +17,7 @@ export interface EntityState {
   material: MaterialId;
   x: number;
   y: number;
+  /** Body orientation in **radians** (physics native). Levels author degrees; the loader converts. */
   angle: number;
   radius?: number;
   halfWidth?: number;

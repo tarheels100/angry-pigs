@@ -581,11 +581,22 @@ export function draftFromJson(json: string): Draft {
   return draftFromDef(def);
 }
 
-/** Hit-test a world point against the draft's pieces, topmost (last placed) first. */
-export function pieceAt(draft: Draft, point: { x: number; y: number }): Piece | null {
+/**
+ * Hit-test a world point against the draft's pieces, topmost (last placed) first.
+ * The test uses the piece's **own** frame, so a tilted bar is pressed where it is drawn; the
+ * axis-aligned bounding box of a rotated shape is not a hitbox (M27).
+ */
+/**
+ * Hit test, in the piece's own frame. `slack` widens the shape: a press a hair outside the edge
+ * still counts (screen rounding), and resize mode widens it by the handle reach so pressing the
+ * outer half of a painted handle grabs it (M27). The last piece placed wins, because it is drawn
+ * on top.
+ */
+export function pieceAt(draft: Draft, point: { x: number; y: number }, slack = 1): Piece | null {
   for (const piece of [...draft.pieces].reverse()) {
-    const fp = pieceFootprint(piece);
-    if (point.x >= fp.left && point.x <= fp.right && point.y >= fp.top && point.y <= fp.bottom) return piece;
+    const fp = pieceLocalFootprint(piece);
+    const local = pieceLocalPoint(piece, point);
+    if (local.x >= fp.left - slack && local.x <= fp.right + slack && local.y >= fp.top - slack && local.y <= fp.bottom + slack) return piece;
   }
   return null;
 }
@@ -615,29 +626,62 @@ const RESIZE_FIELDS: Record<PieceKind, { x: string | null; y: string | null }> =
 };
 
 /**
- * The field an edge drag would change, or null. A rotated piece is refused: its footprint is the
- * axis-aligned projection of tilted bodies, so "its left edge" is not a line the drag could move.
- * Turn the piece back to 0° first.
+ * Which size field an edge drag changes, per kind. `null` means there is nothing to drag.
+ * A rotated piece is *not* refused (M27): the drag is read in the piece's own frame, so its
+ * "left edge" is the piece's own edge rather than the axis-aligned projection of a tilted shape.
  */
 export function resizeFieldFor(piece: Piece, edge: ResizeEdge): string | null {
-  if (piece.angle) return null;
   const key = edge === 'left' || edge === 'right' ? RESIZE_FIELDS[piece.kind].x : RESIZE_FIELDS[piece.kind].y;
   return key ?? null;
 }
 
+/** Turn a world point into the piece's own frame: un-rotated about the anchor (M27). */
+export function pieceLocalPoint(piece: Piece, point: { x: number; y: number }): { x: number; y: number } {
+  const degrees = piece.angle ?? 0;
+  if (!degrees) return point;
+  const anchor = pieceAnchor(piece);
+  const rad = (degrees * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = point.x - anchor.x;
+  const dy = point.y - anchor.y;
+  // Rotate by -angle, which undoes the turn `placeBodies` applied to the piece's bodies.
+  return { x: anchor.x + dx * cos + dy * sin, y: anchor.y - dx * sin + dy * cos };
+}
+
+/** The piece's bounds in its own frame — its shape at 0°, before the turn about the anchor. */
+export function pieceLocalFootprint(piece: Piece): Footprint {
+  return pieceFootprint({ ...(piece as unknown as Record<string, unknown>), angle: 0 } as unknown as Piece);
+}
+
+/** Rotate a local point back into world space, about the piece's anchor. */
+function pieceWorldPoint(piece: Piece, local: { x: number; y: number }): { x: number; y: number } {
+  const degrees = piece.angle ?? 0;
+  if (!degrees) return local;
+  const anchor = pieceAnchor(piece);
+  const rad = (degrees * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = local.x - anchor.x;
+  const dy = local.y - anchor.y;
+  return { x: anchor.x + dx * cos - dy * sin, y: anchor.y + dx * sin + dy * cos };
+}
+
 /**
- * The nearest footprint edge within reach of the press, or null.
+ * The nearest **own** edge within reach of the press, or null. The press is read in the piece's
+ * own frame, so a tilted bar's edges are the lines you can actually see and drag (M27).
  * Reach shrinks for a small piece, so pressing the middle of a narrow block selects it instead of
  * grabbing an edge 15 units away.
  */
 export function grabEdge(piece: Piece, point: { x: number; y: number }, slop = 18): ResizeEdge | null {
-  const fp = pieceFootprint(piece);
+  const fp = pieceLocalFootprint(piece);
+  const local = pieceLocalPoint(piece, point);
   const reach = Math.max(6, Math.min(slop, 0.35 * Math.min(fp.right - fp.left, fp.bottom - fp.top)));
   const edges: Array<[ResizeEdge, number]> = [
-    ['left', Math.abs(point.x - fp.left)],
-    ['right', Math.abs(point.x - fp.right)],
-    ['top', Math.abs(point.y - fp.top)],
-    ['bottom', Math.abs(point.y - fp.bottom)],
+    ['left', Math.abs(local.x - fp.left)],
+    ['right', Math.abs(local.x - fp.right)],
+    ['top', Math.abs(local.y - fp.top)],
+    ['bottom', Math.abs(local.y - fp.bottom)],
   ];
   let best: ResizeEdge | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
@@ -650,11 +694,28 @@ export function grabEdge(piece: Piece, point: { x: number; y: number }, slop = 1
   return best;
 }
 
+/** Where the four resize handles sit in world space: the midpoints of the piece's own edges.
+ * The editor paints these in resize mode so a drag target is visible, not guessed (M27). */
+export function resizeHandles(piece: Piece): Array<{ x: number; y: number; edge: ResizeEdge }> {
+  const fp = pieceLocalFootprint(piece);
+  const middleY = (fp.top + fp.bottom) / 2;
+  const middleX = (fp.left + fp.right) / 2;
+  const corners: Array<[ResizeEdge, number, number]> = [
+    ['left', fp.left, middleY],
+    ['right', fp.right, middleY],
+    ['top', middleX, fp.top],
+    ['bottom', middleX, fp.bottom],
+  ];
+  return corners.map(([edge, x, y]) => ({ ...pieceWorldPoint(piece, { x, y }), edge }));
+}
+
 /**
  * Resize a piece by dragging `edge` to `point`, clamped to the field's own min/max.
- * A centre piece (block, ball, prop, static) keeps the opposite edge fixed, so its anchor moves;
- * a structure grows by how far the edge is dragged and its base line stays put; a bird or ball
- * takes the drag distance as its radius.
+ * The pointer is read in the piece's own frame (M27), so a turned piece grows along its own
+ * axes: the opposite edge stays where it was *in the piece*, and the anchor shift is rotated
+ * back into world space. A centre piece (block, ball, prop, static) keeps the opposite edge
+ * fixed, so its anchor moves; a structure grows by how far the edge is dragged and its base
+ * line stays put; a bird or ball takes the drag distance as its radius.
  */
 export function resizePiece<T extends Piece>(piece: T, edge: ResizeEdge, point: { x: number; y: number }): T {
   const key = resizeFieldFor(piece, edge);
@@ -662,39 +723,48 @@ export function resizePiece<T extends Piece>(piece: T, edge: ResizeEdge, point: 
   const field = PIECE_FIELDS[piece.kind].find((f) => f.key === key);
   if (!field) return piece;
   const clamp = (value: number): number => Math.min(field.max, Math.max(field.min, value));
-  const fp = pieceFootprint(piece);
+  const fp = pieceLocalFootprint(piece);
   const anchor = pieceAnchor(piece);
+  const local = pieceLocalPoint(piece, point);
   const horizontal = edge === 'left' || edge === 'right';
-  const write = (patch: Record<string, unknown>): T =>
-    ({ ...(piece as unknown as Record<string, unknown>), ...patch } as unknown as T);
+  const write = (patch: Record<string, unknown>, localAnchor?: { x: number; y: number }): T => {
+    const next = { ...(piece as unknown as Record<string, unknown>), ...patch } as unknown as T;
+    if (localAnchor) {
+      const world = pieceWorldPoint(piece, localAnchor);
+      (next as unknown as Record<string, unknown>).x = world.x;
+      (next as unknown as Record<string, unknown>).y = world.y;
+    }
+    return next;
+  };
 
   if (piece.kind === 'ball' || piece.kind === 'bird') {
-    const radius = clamp(horizontal ? Math.abs(point.x - anchor.x) : Math.abs(point.y - anchor.y));
+    const radius = clamp(horizontal ? Math.abs(local.x - anchor.x) : Math.abs(local.y - anchor.y));
     return write({ r: radius });
   }
   if (CENTRE_KINDS.includes(piece.kind)) {
     // Absolute sizing: the dragged edge lands on the pointer, the opposite edge does not move.
     if (edge === 'right') {
-      const w = clamp(point.x - fp.left);
-      return write({ [key]: w, x: fp.left + w / 2 });
+      const w = clamp(local.x - fp.left);
+      return write({ [key]: w }, { x: fp.left + w / 2, y: anchor.y });
     }
     if (edge === 'left') {
-      const w = clamp(fp.right - point.x);
-      return write({ [key]: w, x: fp.right - w / 2 });
+      const w = clamp(fp.right - local.x);
+      return write({ [key]: w }, { x: fp.right - w / 2, y: anchor.y });
     }
     if (edge === 'top') {
-      const h = clamp(fp.bottom - point.y);
-      return write({ [key]: h, y: fp.bottom - h / 2 });
+      const h = clamp(fp.bottom - local.y);
+      return write({ [key]: h }, { x: anchor.x, y: fp.bottom - h / 2 });
     }
-    const h = clamp(point.y - fp.top);
-    return write({ [key]: h, y: fp.top + h / 2 });
+    const h = clamp(local.y - fp.top);
+    return write({ [key]: h }, { x: anchor.x, y: fp.top + h / 2 });
   }
-  // Structures: grow by the drag distance. The footprint is the shape's extent, the field is the
-  // builder's parameter, so a course width or a leg height takes exactly how far the edge moved.
-  const delta = edge === 'right' ? point.x - fp.right
-    : edge === 'left' ? fp.left - point.x
-    : edge === 'top' ? fp.top - point.y
-    : point.y - fp.bottom;
+  // Structures: grow by the drag distance. The local footprint is the shape's extent, the field is
+  // the builder's parameter, so a course width or a leg height takes exactly how far the edge
+  // moved — measured along the piece's own axes, which is what a turned structure shows.
+  const delta = edge === 'right' ? local.x - fp.right
+    : edge === 'left' ? fp.left - local.x
+    : edge === 'top' ? fp.top - local.y
+    : local.y - fp.bottom;
   const current = pieceParam(piece, key);
   const base = typeof current === 'number' ? current : 0;
   return write({ [key]: clamp(base + delta) });

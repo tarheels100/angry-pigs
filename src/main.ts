@@ -21,6 +21,7 @@ import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts
 import { WORLD, LEVELS, levelAt, loadLevel } from './levels/index.ts';
 import { draftFromJson, draftToJson, type Draft } from './levels/draft.ts';
 import { createEditor, TOOL_CURSORS, type EditorTool } from './ui/editor.ts';
+import { createEditorOverlay } from './ui/editorOverlay.ts';
 import { pigType } from './game/pigs.ts';
 
 /**
@@ -244,7 +245,8 @@ if (!canvas || !hudEl || !appEl) {
       pointerDown: (point: { x: number; y: number }) => void;
       pointerMove: (point: { x: number; y: number }) => void;
       pointerUp: () => void;
-      key: (key: string) => boolean;
+      key: (key: string, mods?: { shift?: boolean; ctrl?: boolean }) => boolean;
+      overlay: () => unknown;
       draft: () => Draft;
       exportJson: () => string;
     };
@@ -355,13 +357,26 @@ if (!canvas || !hudEl || !appEl) {
       },
       stageDefs: () => LEVELS,
       onMessage: (text) => hud.message(text),
-      // The cursor is the mode indicator: it says what a press on the stage will do.
+      // The cursor stays a plain arrow in every tool (M27); the mode is stated by the tinted
+      // pointer dot and label the overlay paints on the stage.
       onTool: (tool) => {
         canvas.style.cursor = TOOL_CURSORS[tool];
+        // The loop is stopped while editing, so a tool change repaints: handles appear the moment
+        // resize mode is picked (M27).
+        repaint?.();
       },
+      // Handle grab distance is measured in screen pixels, so it needs the live zoom.
+      viewZoom: () => camera.zoom(),
     },
     appEl,
   );
+
+  /**
+   * The editor's canvas chrome (M27): selection outline, resize handles, pointer dot. Read live
+   * through a closure because the camera object is re-created on every resize.
+   */
+  const editorOverlay = createEditorOverlay({ zoom: () => camera.zoom() });
+  let lastEditorRepaint = 0;
 
   /**
    * Open the editor. Editing is a hold, not a play: the loop stops, so nothing moves, falls, or
@@ -391,6 +406,12 @@ if (!canvas || !hudEl || !appEl) {
     if (editor.isOpen()) {
       // A held press moves the selected piece; the drag commits on release (M24).
       editor.pointerMove(camera.screenToWorld(p));
+      // The loop is stopped while editing (D46), so the pointer dot only moves if this repaints.
+      const now = performance.now();
+      if (now - lastEditorRepaint > 40) {
+        lastEditorRepaint = now;
+        repaint?.();
+      }
       return;
     }
     game.dragAim(camera.screenToWorld(p));
@@ -486,9 +507,10 @@ if (!canvas || !hudEl || !appEl) {
   }, { passive: false });
 
   window.addEventListener('keydown', (e) => {
-    // While the editor is open its own keys take precedence (1..9 pick a piece, u undo,
-    // d delete, [ ] nudge, Enter or Esc leave).
-    if (editor.isOpen() && editor.key(e.key)) return;
+    // While the editor is open its own keys take precedence (1..9 pick a piece, u or Ctrl+Z undo,
+    // d delete, [ ] nudge, , and . turn 15° with Shift turning 90°, Enter or Esc leave).
+    const mods = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
+    if (editor.isOpen() && editor.key(mods.ctrl ? e.key.toLowerCase() : e.key, mods)) return;
     switch (e.key) {
       case 'e':
         openEditor();
@@ -568,7 +590,8 @@ if (!canvas || !hudEl || !appEl) {
           ...(options.trail ? [{ paint: (ctx: CanvasRenderingContext2D) => trail.paint(ctx, pigColour) }] : []),
           ...(options.debris ? [{ paint: (ctx: CanvasRenderingContext2D) => debris.paint(ctx, theme.palette.materials) }] : []),
         ],
-        front: [particles],
+        // Editor chrome is a front layer, so the outline and handles sit over the pieces they name.
+        front: [particles, ...(editor.isOpen() ? [(editorOverlay.set(editor.overlay()), editorOverlay)] : [])],
       },
     );
     hud.update(game.rules.snapshot());
@@ -640,7 +663,8 @@ if (!canvas || !hudEl || !appEl) {
     pointerDown: (point) => editor.pointerDown(point),
     pointerMove: (point) => editor.pointerMove(point),
     pointerUp: () => editor.pointerUp(),
-    key: (key) => editor.key(key),
+    key: (key, mods) => editor.key(key, mods),
+    overlay: () => editor.overlay(),
     draft: () => editor.draft(),
     exportJson: () => editor.exportJson(),
   };

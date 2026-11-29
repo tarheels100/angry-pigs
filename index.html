@@ -85,7 +85,18 @@
     }
     .editor-title { color: #6ef3ff; letter-spacing: 0.15em; }
     .editor-palette, .editor-actions, .editor-row { display: flex; flex-wrap: wrap; gap: 4px; }
-    .editor-pieces { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
+    /* M27: the two sections whose content changes length keep a fixed height and scroll inside,
+       so selecting a piece never moves the sections below it. */
+    .editor-pieces { display: flex; flex-direction: column; gap: 4px; height: 132px; overflow-y: auto; }
+    .editor-scroll { display: flex; flex-direction: column; gap: 4px; height: 150px; overflow-y: auto; }
+    .editor-piece {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: block;
+      min-width: 0;
+      width: 100%;
+    }
     /* M24: the panel is grouped into labelled sections, each with a hint line, and every
        control carries a hover tooltip through its `title` attribute. */
     .editor-section {
@@ -114,6 +125,25 @@
     .editor-arm.is-active, .editor-tool.is-active, .editor-piece.is-selected { background: rgba(110, 243, 255, 0.18); border-color: #6ef3ff; }
     /* The tool row is the mode indicator; the active one is lit, so a press is not a guess. */
     .editor-tool { min-width: 74px; }
+    /* M27: arrows form a d-pad, −/+ sit either side of a value, and rotation lives in its own row
+       whose button widths are fixed, so a changing value or selection shifts nothing. */
+    .editor-dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 40px);
+      grid-template-rows: repeat(3, 28px);
+      gap: 4px;
+    }
+    .editor-dpad button { text-align: center; padding: 4px 0; }
+    .editor-fields { display: flex; flex-direction: column; gap: 4px; }
+    .editor-field { display: grid; grid-template-columns: 1fr 34px 34px; gap: 4px; align-items: center; }
+    .editor-field-label {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #8fb6c8;
+    }
+    .editor-sign { text-align: center; padding: 4px 0; }
+    .editor-rotate button { width: 62px; text-align: center; }
     .editor-delete { color: #ff7a7a; border-color: rgba(255, 122, 122, 0.4); }
     .editor-error { color: #ff7a7a; }
     .editor-warning { color: #ffd28a; }
@@ -121,6 +151,8 @@
     .editor-hint, .editor-empty, .editor-selected { color: #8fb6c8; }
     .editor-export {
       width: 100%;
+      height: 84px;
+      resize: none;
       background: rgba(4, 6, 13, 0.6);
       color: #cfe9f5;
       border: 1px solid rgba(110, 243, 255, 0.3);

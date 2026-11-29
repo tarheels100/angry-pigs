@@ -1028,7 +1028,7 @@ test('the editor holds the stage still, settles on demand, and drives its tools 
     const held = await page.evaluate(() => window.__game.entities.byKind('block').map((e) => e.y));
     assert.equal(held.length, 1, 'the preview built the block');
     assert.ok(Math.abs(held[0] - 500) <= 12, `a piece placed in the air stays in the air: y=${held[0]}`);
-    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'copy', 'place mode shows the placing cursor');
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'default', 'place mode keeps the plain arrow (M27)');
 
     // Settle runs the same warmup a shipped stage runs, on demand.
     await page.keyboard.press('s');
@@ -1044,7 +1044,7 @@ test('the editor holds the stage still, settles on demand, and drives its tools 
     // Resize mode drags an edge.
     await page.keyboard.press('g');
     assert.equal(await page.evaluate(() => window.__editor.tool()), 'resize');
-    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'nesw-resize', 'resize mode shows a resizing cursor');
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'default', 'resize mode keeps the plain arrow; the tinted dot carries the mode');
     const edge = await screenOf(page, { x: piece.x + piece.w / 2 - 4, y: piece.y });
     await page.mouse.move(edge.x, edge.y);
     await page.mouse.down();
@@ -1072,6 +1072,106 @@ test('the editor holds the stage still, settles on demand, and drives its tools 
     await waitShootable(page);
     await fireShot(page, 60, -15);
     await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
+  });
+});
+
+/** Painted pixels near a world point, split by the overlay's two tints (M27). */
+async function overlayPaint(page, world, radiusPx) {
+  return page.evaluate(({ w, r }) => {
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const scale = canvas.width / canvas.clientWidth;
+    const p = window.__camera.worldToScreen(w);
+    const x = Math.max(0, Math.round((p.x - r) * scale));
+    const y = Math.max(0, Math.round((p.y - r) * scale));
+    const data = ctx.getImageData(x, y, Math.round(r * 2 * scale), Math.round(r * 2 * scale)).data;
+    let amber = 0;
+    let cyan = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const R = data[i];
+      const G = data[i + 1];
+      const B = data[i + 2];
+      if (R > 200 && G > 150 && B < 170) amber++;
+      if (B > 200 && G > 180 && R < 170) cyan++;
+    }
+    return { amber, cyan };
+  }, { w: world, r: radiusPx });
+}
+
+test('the editor outlines the piece it selected and shows its edge handles (M27)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    await page.keyboard.press('9');
+    const perch = await screenOf(page, { x: 1200, y: 840 });
+    await page.mouse.click(perch.x, perch.y);
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 1, null, { timeout: 4000 });
+
+    await page.keyboard.press('1');
+    const drop = await screenOf(page, { x: 900, y: 500 });
+    await page.mouse.click(drop.x, drop.y);
+    await page.waitForFunction(() => window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
+    // The preview rebuilt the stage, so the outline has a piece to name on the canvas.
+    await page.waitForFunction(() => window.__game.entities.byKind('block').some((e) => Math.abs(e.y - 500) < 12), null, { timeout: 4000 });
+
+    // The selection is outlined on the canvas, in the tool's tint.
+    const state = await page.evaluate(() => window.__editor.overlay());
+    assert.ok(state.selected, 'the placed piece is reported to the overlay');
+    assert.equal(state.tool, 'place');
+    assert.deepEqual(state.handles, [], 'edge handles only appear in resize mode');
+    assert.ok(state.pointer, 'the overlay knows where the pointer is');
+    const outlined = await overlayPaint(page, { x: 900, y: 500 }, 90);
+    assert.ok(outlined.cyan > 0, `the selection outline is painted (cyan pixels: ${outlined.cyan})`);
+
+    // Resize mode paints a handle on each of the piece’s own edges.
+    await page.keyboard.press('g');
+    const resizing = await page.evaluate(() => window.__editor.overlay());
+    assert.equal(resizing.handles.length, 4, 'four edge handles, one per own edge');
+    const handles = await overlayPaint(page, { x: 900, y: 500 }, 90);
+    assert.ok(handles.amber > 0, `the handles are painted (amber pixels: ${handles.amber})`);
+
+    // Grabbing a handle whose screen point is inside the handle square starts the drag.
+    const right = resizing.handles.find((h) => h.edge === 'right');
+    const at = await screenOf(page, { x: right.x, y: right.y });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    assert.match(await hudText(page), /dragging the right edge/, 'the drawn handle is the draggable one');
+    const further = await screenOf(page, { x: right.x + 40, y: right.y });
+    await page.mouse.move(further.x, further.y, { steps: 6 });
+    await page.mouse.up();
+    const grown = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.ok(grown.w > 30, `the handle drag widened the piece: w=${grown.w}`);
+
+    // A quarter turn is a quarter turn, and the turned piece is resizable along its own axes.
+    await page.keyboard.press('v');
+    const centre = await screenOf(page, { x: grown.x, y: grown.y });
+    await page.mouse.click(centre.x, centre.y);
+    await page.keyboard.press('Shift+.');
+    const turned = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.equal(turned.angle, 90, 'Shift+. turns exactly 90°, not one step');
+    assert.match(await page.evaluate(() => window.__editor.exportJson()), /"angle": 90/, 'the level format stores degrees');
+    await page.keyboard.press('g');
+    const turnedHandles = await page.evaluate(() => window.__editor.overlay());
+    assert.equal(turnedHandles.handles.length, 4, 'a turned piece still gets its own four edges');
+    assert.notDeepEqual(turnedHandles.handles.map((h) => h.edge), [], 'and they are placed in the turned frame');
+
+    // Ctrl+Z undoes the turn, exactly like u.
+    await page.keyboard.press('Control+z');
+    const undone = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.equal(undone.angle ?? 0, 0, 'Ctrl+Z undoes the quarter turn as one step');
+
+    // Settle: physics gets radians, so a bar stood on end falls over and rests flat.
+    await page.keyboard.press('Shift+.');
+    await page.keyboard.press('s');
+    const settled = await page.evaluate(() => window.__game.entities.byKind('block')[0]);
+    assert.ok(Math.abs(Math.sin(settled.angle)) < 0.25, `the turned bar rests flat, angle=${settled.angle}`);
+    assert.ok(settled.y > 500 + 40, `settle dropped it to the ground: y=${settled.y}`);
+
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), '', 'the canvas cursor goes back');
   });
 });
 

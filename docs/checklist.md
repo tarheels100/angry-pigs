@@ -359,5 +359,28 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
       playable stage.
 - [x] Gates: `npm run check` green (207 headless tests), `npm run check:determinism` 144 combos /
       0 mismatches, `npm run test:browser` 34/34.
-- [ ] Feel check still needs a human: whether the four modes and the settle button read as obvious
-      in one session, and whether resize reach (18 units) is generous enough for small pieces.
+- [x] Feel check: the first human pass was the M27 feedback list (rotation, hitboxes, handles,
+      layout, cursor, undo); the fixes are in the M27 section below.
+
+## M27 — turning, hitboxes, resize handles, editor layout
+
+- [x] Angle units stated and converted: levels store **degrees**, matter-js takes **radians**;
+      `objectBody` converts. Measured with `scratch/settle-tilt-probe.ts`: a beam authored at 4°
+      reached the body as 859.4° before the fix and rests at 3.6° after it.
+- [x] `Shift+,` / `Shift+.` quarter-turn (90°), `,` `.` step 15°, `⊥ straighten`; the exported JSON
+      keeps `"angle": 90`.
+- [x] Hit test reads the piece's own frame (`pieceLocalPoint`): a press inside a turned bar selects
+      it, a press in the empty corner of its projected bounding box does not.
+- [x] A turned piece resizes along its own axes; the old refusal is gone.
+- [x] Resize mode paints a handle on each own edge (`resizeHandles`), reach measured in screen
+      pixels (`HANDLE_PX = 14`), so the square you see is the square that grabs.
+- [x] Canvas overlay (`src/ui/editorOverlay.ts`): selection outline in the tool's tint, handle
+      squares, pointer dot. Measured: 393 cyan outline pixels, 635 amber handle pixels.
+- [x] Cursor is a plain arrow for every tool; the tint of the pointer dot carries the mode.
+- [x] Layout: pieces and parameter sections scroll inside fixed heights, the arrows are a d-pad,
+      steppers are `label − +` rows, the turn controls sit in a fixed box, and conditional buttons
+      (delete) live in their own section below so nothing shifts when you select.
+- [x] `Ctrl+Z` undoes, next to `u`; palette includes `ball` so digit slots line up with the buttons.
+- [x] Gates: `npm run check` green (214 headless tests), `npm run test:browser` 35/35, `npm run
+      check:determinism` 144 combos / 0 mismatches.
+- [ ] Sound design still needs a human ear (M25); the editor's feel has now had one pass.

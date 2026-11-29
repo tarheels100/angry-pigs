@@ -648,14 +648,42 @@ before the author saw it, and a pile being built toppled under the pointer. M26 
   settle is one undo step. Without this, pressing a piece after settling would grab the position you
   typed, not the position you can see.
 - **A canvas press is decided by a tool, not by geometry.** `place`, `move`, `resize`, `delete`
-  (`q v g x`), with the cursor reflecting the mode. The old behaviour — press grabs whatever is
-  under the pointer, otherwise places — made a press in a pile ambiguous, and gave no way to resize
-  at all. Resize drags an edge of the footprint (`grabEdge`, 18-unit reach) into the piece's own
-  size field, clamped to the same limits the steppers use; a turned piece refuses it, because a
-  rotated footprint's edge is a projection, not a side.
+  (`q v g x`). The old behaviour — press grabs whatever is under the pointer, otherwise places —
+  made a press in a pile ambiguous, and gave no way to resize at all. Resize drags an edge into the
+  piece's own size field, clamped to the same limits the steppers use. (Superseded in part by D47:
+  the grab is in the piece's own frame, the reach is screen pixels, and a turned piece is resizable.)
 - **Closing resumes the loop and settles**, so leaving the editor hands back a playable stage.
 
 Consequence: air placement is real (a floating block stays floating until settle), the editor has
 four explicit modes, and `window.__editor` gained `tool()`, `setTool()`, `settle()`, `pointerMove()`,
 `pointerUp()`. Browser tests assert the loop does not step while editing, that a piece stays where
 it was put, that settle moves it, and that each mode does its own thing (docs/browser-testing.md).
+
+## D47 (M27) — angles are degrees in the level, radians in physics; selection reads the piece, not its box
+
+The editor's rotation felt broken: a piece turned by 15° spun far past that, and settle never laid a
+tilted bar flat. The cause was a unit mismatch, not the editor: `LevelObject.angle` is authored in
+**degrees** (readable in a level file, and what the panel shows), while `Body.setAngle` takes
+**radians**. `objectBody` passed degrees straight through, so a 15° turn reached matter-js as 859°.
+
+- **The loader converts.** `src/levels/index.ts` turns degrees into radians on the way in; the level
+  format and the editor stay in degrees. `core/types.ts` and `physics/adapter.ts` now say which unit
+  each angle field is in, because the name alone lied.
+- **Hit test and resize use the piece's own frame.** `pieceLocalPoint` rotates the pointer into the
+  piece, so a press inside a turned bar selects it and a press in the empty corner of its projected
+  bounding box does not. `grabEdge` and `resizePiece` work in that frame too, so a turned piece
+  resizes along its own axes — the earlier refusal (D46) was only because the maths was axis-aligned.
+- **Handle reach is screen pixels.** `HANDLE_PX = 14` and `resizeHandles()` place a square on each
+  own edge; the overlay paints them, and the press that grabs is the square you can see. `pieceAt`
+  takes a `slack` so screen rounding and the outer half of a painted square still grab.
+- **The stage marks the edit.** `src/ui/editorOverlay.ts` draws the selection outline in the tool's
+  tint, the handle squares in resize mode, and a pointer dot. The cursor stays a plain arrow: the
+  exotic per-tool CSS cursors were hard to see on the dark stage.
+- **Conditional buttons sit in their own section**, and the pieces and parameters sections scroll
+  inside fixed heights, so selecting something no longer moves the panel around.
+- **`Ctrl+Z` is undo**, next to `u`.
+
+Consequence: turning does what the UI says, settle lays a turned bar flat (measured: a beam authored
+at 4° rests at 3.6°), hitboxes match what is drawn, rotated pieces resize, and `window.__editor`
+gained `overlay()`. Browser test 35 asserts the outline and handles are actually painted, that a
+painted handle is the draggable one, and that `Ctrl+Z` undoes a quarter turn.

@@ -180,6 +180,33 @@ test('scenery is art: validated, loaded, and never a physics body', () => {
   assert.ok(game.entities.byKind('scenery').every((e) => (SCENERY_KINDS as readonly string[]).includes(e.variant ?? '')), 'props carry their kind hint');
 });
 
+test('authored degrees become physics radians (D47)', () => {
+  const def: LevelDef = {
+    name: 'tilted',
+    bounds: { width: WORLD.width, height: WORLD.height },
+    cannon: { x: 120, y: 700, maxPull: 90, powerScale: 0.3, ammo: ['basic'] },
+    statics: [{ type: 'ground', x: 1100, y: 860, w: 2200, h: 40 }],
+    objects: [{ type: 'block', material: 'wood', x: 800, y: 700, w: 220, h: 20, angle: 4 }],
+    targets: [{ type: 'ball', material: 'feather', x: 1200, y: 760, r: 20, target: true }],
+  };
+  const loaded = loadLevel(def);
+  const block = loaded.bodies.find((b) => b.kind === 'block')!;
+  assert.ok(Math.abs(block.angle! - (4 * Math.PI) / 180) < 1e-9, `a 4° turn must reach physics as 0.07 rad, got ${block.angle}`);
+  assert.ok(block.angle! < 0.1, 'the authored degree is not handed to physics raw — 4° would read as 229°');
+  // The level format stays degrees, so a stage re-authored by the editor round-trips.
+  assert.equal(def.objects![0]!.angle, 4, 'the level data keeps the authored degree value');
+
+  // A bar authored with a 4° tilt must simulate as a 4° tilt. Degrees handed to physics as
+  // radians would read as 229°, and the stage would topple the moment it was dropped.
+  const adapter = createPhysicsAdapter({ width: def.bounds.width, height: def.bounds.height, gravityY: 1, frictionAir: 0.001 });
+  const game = createGame({ level: loaded, adapter, bus: createEventBus() });
+  game.loadLevel(loaded, { settle: false });
+  game.settle();
+  const settled = adapter.snapshot().find((e) => e.kind === 'block')!;
+  assert.ok(Math.abs(Math.sin(settled.angle!)) < 0.12, `the beam rests within ~7° of flat, got ${settled.angle} rad`);
+  assert.ok(settled.halfWidth! > settled.halfHeight!, 'it rests as a beam, lying along x');
+});
+
 test('birds carry a silhouette variant through the contract (D39)', () => {
   // Levels name the bird kind; themes draw it. The hint must survive loading.
   for (const def of LEVELS) {

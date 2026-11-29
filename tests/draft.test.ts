@@ -16,8 +16,10 @@ import {
   pieceAt,
   pieceBodyMap,
   pieceFootprint,
+  pieceLocalPoint,
   pieceSummary,
   resizeFieldFor,
+  resizeHandles,
   resizePiece,
   settleDraft,
   validateDraft,
@@ -240,11 +242,39 @@ describe('draft model (M23)', () => {
     assert.equal(pieceAnchor(taller).y, 800, 'the tower still stands where it stood');
   });
 
-  test('a turned piece cannot be resized', () => {
-    const block = { ...defaultPiece('block', 900, 'b1'), y: 800, angle: 20 } as Piece;
-    assert.equal(resizeFieldFor(block, 'right'), null, 'a rotated footprint has no draggable edge');
-    assert.equal(resizePiece(block, 'right', { x: 990, y: 800 }), block, 'the piece is returned unchanged');
-    assert.equal(resizeFieldFor({ ...block, angle: 0 }, 'right'), 'w');
+  test('a turned piece resizes in its own frame (M27)', () => {
+    const turned = { ...defaultPiece('block', 900, 'b1'), y: 800, angle: 90 } as Piece;
+    assert.equal(resizeFieldFor(turned, 'right'), 'w', 'a turned piece still has a width to drag');
+    // Turned 90°, the bar lies flat: its own right edge is the line drawn at world y 815.
+    assert.equal(grabEdge(turned, { x: 900, y: 815 }), 'right', 'the grab is measured on the turned edge');
+    assert.equal(grabEdge(turned, { x: 900, y: 750 }), null, 'the projected box is not an edge');
+    const grown = resizePiece(turned, 'right', { x: 900, y: 850 }) as BlockPiece;
+    assert.equal(grown.w, 65, "the piece's own width followed the drag");
+    assert.equal(grown.h, 130, 'the axis across the drag did not change');
+    const anchor = pieceAnchor(grown);
+    assert.equal(Math.round(anchor.x), 900, 'the anchor did not slide along world x');
+    assert.equal(Math.round(anchor.y), 818, 'the anchor slid along the turned axis instead');
+    assert.equal(grown.angle, 90, 'resizing never changes the turn');
+    assert.deepEqual(pieceLocalPoint(turned, { x: 900, y: 850 }), { x: 950, y: 800 }, 'the pointer is read in the piece frame');
+  });
+
+  test('resize handles sit on the piece’s own edges and turn with it', () => {
+    const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as BlockPiece;
+    const flat = resizeHandles(block);
+    assert.deepEqual(flat.map((h) => h.edge), ['left', 'right', 'top', 'bottom']);
+    assert.deepEqual({ x: flat[1]!.x, y: flat[1]!.y }, { x: 915, y: 800 }, 'the right handle sits on the right edge');
+    const turned = resizeHandles({ ...block, angle: 90 } as Piece);
+    assert.equal(Math.round(turned[1]!.x), 900, 'the own right edge became a horizontal line');
+    assert.equal(Math.round(turned[1]!.y), 815, 'and it is where the canvas draws it');
+  });
+
+  test('a turned piece is hit-tested on its own shape, not its bounding box', () => {
+    const bar = { ...defaultPiece('block', 900, 'b1'), y: 800, angle: 45 } as Piece;
+    const draft = { ...emptyDraft('hit-test'), pieces: [bar] };
+    const fp = pieceFootprint(bar);
+    assert.ok(fp.left < 885 && fp.right > 915, 'the projected box is wider than the bar');
+    assert.equal(pieceAt(draft, { x: fp.left + 2, y: fp.top + 2 }), null, 'a box corner is empty stage');
+    assert.equal(pieceAt(draft, { x: 896.5, y: 796.5 })?.id, 'b1', 'the bar itself is where it is drawn');
   });
 
   test('pieceBodyMap names the ids the loader will make', () => {

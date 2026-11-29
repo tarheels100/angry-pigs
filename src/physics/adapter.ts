@@ -11,6 +11,11 @@ export interface BodyInit {
   material: MaterialId;
   x: number;
   y: number;
+  /**
+   * Body orientation in **radians** — the same unit `EntityState.angle` carries and the themes
+   * rotate by. The level format authors turns in **degrees** (`docs/level-format.md`), and
+   * `loadLevel()` converts; passing degrees here would inflate a turn by 180/π (docs/adr.md D47).
+   */
   angle?: number;
   halfWidth?: number;
   halfHeight?: number;

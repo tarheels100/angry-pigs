@@ -76,6 +76,19 @@ dragging it changes the piece's own size field, clamped to the same min/max the 
 A turned piece refuses a resize: its footprint is a projection of a tilted shape, so an edge drag
 would not mean what it looks like. Press `,` or `.` to bring the angle back to 0° first.
 
+## What the stage shows about the edit
+
+The panel cannot mark anything on the stage, so M27 adds a thin overlay layer
+(`src/ui/editorOverlay.ts`) drawn after the world and before the HUD:
+
+- an **outline** around the selected piece, in the active tool's tint, sized to the piece as drawn;
+- **handle squares** on each of the selected piece's own edges in resize mode — the press that
+  grabs is the square you can see;
+- a **pointer dot** in the tool's tint, so the cursor is visible on the dark stage.
+
+The cursor itself stays a plain arrow for every tool: exotic CSS cursors (`copy`, `nesw-resize`) were
+hard to see, so the tint of the dot is what tells you which tool is active.
+
 ## The palette
 
 The palette is grouped the way a level is built: **Structure**, **Targets**, **Backdrop**. Pick a
@@ -103,16 +116,25 @@ needs is a bird and some structure.
 
 ## Editing a piece
 
-The selected piece gets its own section, grouped into **move buttons**, **Size & material**, and
-**Placement**:
+The selected piece gets its own section, grouped into **arrows**, **Size & material**, **Placement**,
+and **Turn**, and it scrolls inside a fixed height so the panel never reshuffles under you:
 
 - **Drag it** on the stage, in move mode. A held press grabs the piece and the pointer moves it;
   one drag is one undo step.
-- **left / right / up / down** step it 10 units. `up` is how you stack a piece on another one.
-- **Size & material** steppers: width, height, counts, material.
+- **Arrows** — a d-pad, so they read as directions: `↑` lifts 10 units (how you stack a piece on
+  another), `←`/`→` nudge sideways (`[ ]`), `↓` lowers it.
+- **Size & material** — `label − +` rows: one button pair per parameter, the label naming the value
+  it changes (width, height, counts, material).
 - **Placement**: `centre height` / `base height` / `perch height`, and `rotate` for turnable kinds.
-- `[` and `]` nudge it sideways; `,` and `.` turn it 15°; `d` deletes; `u` undoes (20 deep);
-  `Enter` closes and plays; `s` settles.
+- **Turn** — `⟲ ⟳` step 15° (`,` `.`), `Shift+, Shift+.` quarter-turn 90°, `⊥ straighten`.
+- **Delete** lives in a separate section below everything else, so a selection never pushes the
+  launcher or report down.
+- `[` and `]` nudge sideways; `d` deletes; `u` or `Ctrl+Z` undoes (20 deep); `Enter` closes and
+  plays; `s` settles.
+
+**Angles are degrees in the level format, radians in physics.** The loader converts
+(`src/levels/index.ts`). Before M27 the conversion was missing, so a bar typed at 15° reached
+matter-js as 859° and spun nowhere near the angle the UI claimed.
 
 Every control carries a hover tooltip saying what it does and what the value means, and each
 section has a hint line under its heading.
