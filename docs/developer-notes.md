@@ -18,9 +18,22 @@ Todo list and other notes to map out work still needed to be done.
 | Developer | Agent | Description |
 | :---: | :---: | --- |
 | ☑ | ☑[^audio-1] | Current **music systems** looks to use only vanilla Web Audio without any helper library.  The result is very poor music composition.  The agent should try using Tone.js + Tonal libraries together to form a more competent music system. |
-| ☐ | ☐ | Music sounds great right after reloading the page and enabling music.  However, after a level transition, the timing of the notes seems completely thrown off and they sound out of time with each other.  It seems like only a full reload of the page fixes it. |
-| ☐ | ☐ | When transitioning between levels, the music should fade out and then back in with the next track. |
-| ☐ | ☐ | If music is enabled in options and the page is reloaded, the option remains, but music does not play.  The option has to be turned off then back on to get music. |
+| ☐ | ☑[^audio-2] | Music sounds great right after reloading the page and enabling music.  However, after a level transition, the timing of the notes seems completely thrown off and they sound out of time with each other.  It seems like only a full reload of the page fixes it. |
+| ☐ | ☑[^audio-3] | When transitioning between levels, the music should fade out and then back in with the next track. |
+| ☐ | ☑[^audio-4] | If music is enabled in options and the page is reloaded, the option remains, but music does not play.  The option has to be turned off then back on to get music. |
+
+[^audio-2]: Fixed in commit `49da6c0`: `src/audio/tronEngine.ts` now binds the shared native
+    AudioContext to Tone only once. A level transition no longer leaves the old Tone transport
+    running beside the new one, so only one scheduler advances the arrangement. Regression coverage
+    is in `tests/browser/game.browser.mjs` ("a level transition keeps one aligned scheduler and
+    fades between tracks").
+[^audio-3]: Fixed in commit `49da6c0`: `src/audio/tronEngine.ts` keeps the old recipe scheduling
+    while its master gain fades out, stops that transport, and then fades the next recipe back in.
+    The transition behaviour is covered by `tests/browser/game.browser.mjs`.
+[^audio-4]: Fixed in commit `49da6c0`: `src/main.ts` retries persisted music after the first key,
+    pointer, or title-screen resume gesture; `src/audio/tronEngine.ts` resumes a suspended shared
+    context before starting. Regression coverage is in `tests/browser/game.browser.mjs`
+    ("persisted music starts after the first gesture on a reload").
 
 [^audio-1]: Implemented in commit `426190b` (milestone M22, docs/adr.md D40) and rebuilt in M25
     (docs/adr.md D45). Pitch grammar and arrangement are **recipes** in `src/audio/tronStages.ts`

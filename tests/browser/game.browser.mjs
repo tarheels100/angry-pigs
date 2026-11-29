@@ -804,6 +804,55 @@ test('the artifact boots and plays with every network request blocked (D6)', asy
   });
 });
 
+test('persisted music starts after the first gesture on a reload', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    const options = await page.evaluate(() => window.__options());
+    await page.evaluate((next) => localStorage.setItem('angry-pigs:options', JSON.stringify(next)), {
+      ...options,
+      music: true,
+    });
+    await page.reload();
+    await page.waitForFunction(() => typeof window.__music !== 'undefined');
+    assert.equal(await page.evaluate(() => window.__options().music), true, 'the music option survived the reload');
+    assert.equal(await page.evaluate(() => window.__music.playing()), false, 'a pre-gesture load stays silent');
+
+    // Escape is both the title-screen dismissal and the gesture that unlocks the context.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.__music.playing() && window.__music.info().section !== '', null, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__music.contextState()), 'running', 'the persisted track is audible after the gesture');
+  });
+});
+
+test('a level transition keeps one aligned scheduler and fades between tracks', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('m');
+    await page.waitForFunction(() => window.__music.playing() && window.__music.info().section !== '', null, { timeout: 4000 });
+
+    await page.keyboard.press('n');
+    // The old recipe remains running during its fade-out; the stage id changes only after
+    // the fade completes and the next recipe is ready.
+    await page.waitForTimeout(100);
+    const fading = await page.evaluate(() => window.__music.info());
+    assert.equal(fading.stage, 'stage-01', 'the old track stays selected while it fades out');
+    assert.equal(fading.running, true, 'the old track keeps scheduling through the fade');
+    await page.waitForFunction(
+      () => window.__music.info().stage === 'stage-02' && window.__music.info().section === 'intro',
+      null,
+      { timeout: 4000 },
+    );
+
+    // Stage 02 is 124 BPM (1.935 seconds per bar). After 4.2 seconds the intro should be
+    // around bar 2. A second transport left running by the transition would advance the
+    // arrangement at double speed and throw the notes out of time.
+    await page.waitForTimeout(4200);
+    const bar = await page.evaluate(() => window.__music.info().bar);
+    assert.ok(bar >= 1 && bar <= 3, `the next track advances at one bar per 124-BPM bar (bar ${bar})`);
+    assert.equal(await page.evaluate(() => window.__music.playing()), true, 'the next track stays running after the transition');
+  });
+});
+
 test('the stage soundtrack makes sound, keeps moving, and follows the round (M25)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());

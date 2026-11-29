@@ -158,6 +158,8 @@ if (!canvas || !hudEl || !appEl) {
    * output gain so the impact blips keep their levels (docs/adr.md D40, D45). */
   const music: MusicEngine = createMusicEngine({ getContext: () => sfx.unlock() });
   sfx.attach(bus);
+  /** Prevents a burst of key/pointer events from queueing duplicate music starts. */
+  let musicStartPending = false;
 
   /** Gameplay energy drives the engine: filters open and layers thicken as the round heats up. */
   const INTENSITY: Record<string, number> = {
@@ -192,7 +194,22 @@ if (!canvas || !hudEl || !appEl) {
       announceTrack(levelId, ammo);
       return;
     }
-    void music.start(levelId).then(() => announceTrack(levelId, ammo));
+    // Resume the native context in the same event turn as the user's gesture. The engine's
+    // asynchronous Tone.start() then completes the unlock instead of racing the policy check.
+    sfx.unlock();
+    musicStartPending = true;
+    void music.start(levelId).then(() => {
+      musicStartPending = false;
+      announceTrack(levelId, ammo);
+    });
+  }
+
+  /** Unlock audio and retry a persisted music option after the first real user gesture. */
+  function unlockAudio(): void {
+    sfx.unlock();
+    if (options.music && !music.info().running && !musicStartPending) {
+      startMusic(levelAt(levelIndex).name, game.rules.snapshot().ammoLeft);
+    }
   }
   // Registered after the game is built, so the first stage is announced explicitly.
   // Narrow read-only seam for browser tests (docs/browser-testing.md); nothing in the
@@ -420,7 +437,7 @@ if (!canvas || !hudEl || !appEl) {
 
   pointer.onDown((p, button) => {
     // Audio needs a user gesture; the first press is the natural unlock point.
-    sfx.unlock();
+    unlockAudio();
     // While the editor is open a press places or selects a piece instead of aiming (M23).
     if (editor.isOpen()) {
       if (isPanButton(button)) {
@@ -539,6 +556,9 @@ if (!canvas || !hudEl || !appEl) {
     onClose: () => {
       hud.message(null);
       loop.start();
+      // Resuming the title screen is a user gesture too, and is often the first one after a
+      // reload with the music option already enabled.
+      unlockAudio();
     },
   });
 
@@ -551,6 +571,7 @@ if (!canvas || !hudEl || !appEl) {
   function closeOverlay(): void {
     screens.hide();
     loop.start();
+    unlockAudio();
   }
 
   hud.onMenu(() => openOverlay('title'));
@@ -568,6 +589,9 @@ if (!canvas || !hudEl || !appEl) {
   });
 
   window.addEventListener('keydown', (e) => {
+    // A keypress is a valid gesture for resuming audio. This also retries a persisted music
+    // option whose first, pre-gesture start was refused by the browser.
+    unlockAudio();
     // While the editor is open its own keys take precedence (1..9 pick a piece, u or Ctrl+Z undo,
     // Ctrl+A selects the stage, d deletes the selection, [ ] nudge, , and . turn, Enter or the
     // "close and play" button leave; Escape switches to the select tool).
