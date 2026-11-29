@@ -624,3 +624,38 @@ Consequence: the HUD line reads `recipe · section`, the browser seam exposes `p
 `peak()`, `contextState()`, and `start()`, and browser tests assert *signal* (output peak) and
 *movement* (the section walk advancing) instead of a track name. Listening judgement still needs a
 human ear (docs/checklist.md §7).
+
+## D46 — editing holds the simulation; settle is an explicit action
+
+**Date:** M26 · **Status:** accepted
+
+M24 made anchors free, but the editor still loaded every preview through the ordinary path, which
+runs the settle warmup (`SETTLE_WARMUP_STEPS`, docs/tuning.md). So a piece put in the air fell
+before the author saw it, and a pile being built toppled under the pointer. M26 makes editing a
+**hold** instead of a live round, and makes gravity an action the author takes:
+
+- **The loop stops while the panel is open**, the same rule menus already follow (D35). No new
+  physics concept: nothing steps, so nothing moves. `freezeAll()` was rejected — the adapter wakes
+  unsupported bodies, so sleeping is not a hold.
+- **A preview loads without the warmup**: `loadLevel(level, { settle: false })` (D46 keeps the
+  default `settle: true`, so shipped loads and determinism are unchanged).
+- **`game.settle(steps)` runs the same window on demand.** Settle is not a different simulation;
+  it is what play does to the arrangement, damage paused as on load.
+- **Settle writes the result back into the draft.** Positions come back from the live bodies
+  (`EditorDeps.onSettle()` → `entities.all()`), attributed to pieces by `pieceBodyMap`, which
+  reproduces the loader's id scheme. A centre piece takes its body's settled centre; a structure or
+  bird takes the lowest body's bottom as its base line. Sizes and angles stay authored, and the
+  settle is one undo step. Without this, pressing a piece after settling would grab the position you
+  typed, not the position you can see.
+- **A canvas press is decided by a tool, not by geometry.** `place`, `move`, `resize`, `delete`
+  (`q v g x`), with the cursor reflecting the mode. The old behaviour — press grabs whatever is
+  under the pointer, otherwise places — made a press in a pile ambiguous, and gave no way to resize
+  at all. Resize drags an edge of the footprint (`grabEdge`, 18-unit reach) into the piece's own
+  size field, clamped to the same limits the steppers use; a turned piece refuses it, because a
+  rotated footprint's edge is a projection, not a side.
+- **Closing resumes the loop and settles**, so leaving the editor hands back a playable stage.
+
+Consequence: air placement is real (a floating block stays floating until settle), the editor has
+four explicit modes, and `window.__editor` gained `tool()`, `setTool()`, `settle()`, `pointerMove()`,
+`pointerUp()`. Browser tests assert the loop does not step while editing, that a piece stays where
+it was put, that settle moves it, and that each mode does its own thing (docs/browser-testing.md).

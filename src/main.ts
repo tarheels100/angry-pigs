@@ -20,7 +20,7 @@ import { createMusicEngine, type MusicEngine } from './audio/tronEngine.ts';
 import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts';
 import { WORLD, LEVELS, levelAt, loadLevel } from './levels/index.ts';
 import { draftFromJson, draftToJson, type Draft } from './levels/draft.ts';
-import { createEditor } from './ui/editor.ts';
+import { createEditor, TOOL_CURSORS, type EditorTool } from './ui/editor.ts';
 import { pigType } from './game/pigs.ts';
 
 /**
@@ -236,7 +236,14 @@ if (!canvas || !hudEl || !appEl) {
       isOpen: () => boolean;
       open: () => void;
       close: () => void;
+      /** The active cursor mode (M26). */
+      tool: () => string;
+      setTool: (tool: string) => void;
+      /** Run the settle window, as the settle button and `s` do. */
+      settle: () => void;
       pointerDown: (point: { x: number; y: number }) => void;
+      pointerMove: (point: { x: number; y: number }) => void;
+      pointerUp: () => void;
       key: (key: string) => boolean;
       draft: () => Draft;
       exportJson: () => string;
@@ -307,12 +314,30 @@ if (!canvas || !hudEl || !appEl) {
   const editor = createEditor(
     {
       onPreview: (def) => {
-        game.loadLevel(loadLevel(def));
+        // A preview is an ordinary load through the loader and builders, but **unsettled**: while
+        // the panel is open a piece the author put in the air stays in the air, and nothing knocks
+        // another piece over (docs/adr.md D46). The loop is stopped, so the frame is drawn once.
+        game.loadLevel(loadLevel(def), { settle: false });
         hud.setLevel(`edit · ${def.name}`);
+        repaint?.();
       },
       onClose: () => {
+        // Play what was authored: run the settle window, restore the stage label, hand the pointer
+        // back to aiming, and resume the loop.
+        game.settle();
         hud.setLevel(levelLabel(levelIndex));
         hud.message(null);
+        canvas.style.cursor = '';
+        loop.start();
+        repaint?.();
+      },
+      onSettle: () => {
+        // The settle button and `s`: the same window a shipped load runs, on demand. The editor
+        // moves each piece to where gravity left it (docs/adr.md D46), so the live positions are
+        // what it needs back.
+        game.settle();
+        repaint?.();
+        return game.entities.all().filter((e) => !e.destroyed);
       },
       onSave: (next) => {
         store.set(DRAFT_KEY, draftToJson(next));
@@ -330,14 +355,26 @@ if (!canvas || !hudEl || !appEl) {
       },
       stageDefs: () => LEVELS,
       onMessage: (text) => hud.message(text),
+      // The cursor is the mode indicator: it says what a press on the stage will do.
+      onTool: (tool) => {
+        canvas.style.cursor = TOOL_CURSORS[tool];
+      },
     },
     appEl,
   );
 
-  hud.onEdit(() => {
+  /**
+   * Open the editor. Editing is a hold, not a play: the loop stops, so nothing moves, falls, or
+   * takes damage while the author arranges pieces — the same rule overlays use (docs/adr.md D35,
+   * extended to level editing in D46).
+   */
+  function openEditor(): void {
+    loop.stop();
     editor.open();
-    hud.message('level editor — pick a piece, press the stage; hold and move to drag a piece');
-  });
+    repaint?.();
+  }
+
+  hud.onEdit(() => openEditor());
 
   const pointer = createPointerSource(canvas);
   pointer.onDown((p) => {
@@ -454,8 +491,7 @@ if (!canvas || !hudEl || !appEl) {
     if (editor.isOpen() && editor.key(e.key)) return;
     switch (e.key) {
       case 'e':
-        editor.open();
-        hud.message('level editor — pick a piece, click the stage');
+        openEditor();
         break;
       case 't': {
         const ids = listThemes();
@@ -596,9 +632,14 @@ if (!canvas || !hudEl || !appEl) {
   // The editor is presentation chrome; browser tests drive it through this seam (M23).
   debug.__editor = {
     isOpen: () => editor.isOpen(),
-    open: () => editor.open(),
+    open: () => openEditor(),
     close: () => editor.close(),
+    tool: () => editor.tool(),
+    setTool: (tool) => editor.setTool(tool as EditorTool),
+    settle: () => editor.settle(),
     pointerDown: (point) => editor.pointerDown(point),
+    pointerMove: (point) => editor.pointerMove(point),
+    pointerUp: () => editor.pointerUp(),
     key: (key) => editor.key(key),
     draft: () => editor.draft(),
     exportJson: () => editor.exportJson(),

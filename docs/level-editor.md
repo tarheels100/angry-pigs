@@ -1,4 +1,4 @@
-# Level editor (M23, reorganized in M24)
+# Level editor (M23, reorganized in M24, tool modes and settle in M26)
 
 An in-app editor for building a stage out of the existing blocks. It is not a second level
 format: a draft expands through `src/levels/pieces.ts` into a `LevelDef`, which goes through the
@@ -9,10 +9,24 @@ same loader, validation, and physics a shipped stage uses (docs/level-format.md)
 - Press `E`, or the **edit** button in the HUD.
 - `E` or `Escape` again closes it and hands the pointer back to aiming.
 
-While the panel is open a press on the stage **places** the armed piece at the pressed point, or
-**selects and grabs** the piece under the pointer. Holding the press and moving **drags** the
-grabbed piece; releasing settles it. Aiming is suspended; the round is previewed live through
-`game.loadLevel()`, so what you see is what the physics will do.
+While the panel is open the stage is **held**: the game loop is stopped and every preview loads
+without the settle warmup (docs/adr.md D46), so nothing falls, topples, or knocks a neighbour over
+while you are arranging it. Aiming is suspended; the round is previewed live through
+`game.loadLevel()`, so what you see is the arrangement you authored.
+
+A press on the stage does whatever the **active tool** says — place, move, resize, or delete. The
+Tool section names the mode and the canvas cursor shows it, so a press is never a guess about what
+you meant.
+
+| tool | key | a press on the stage does |
+| --- | --- | --- |
+| place | `q` | puts the armed piece down at the pressed point (an existing piece is not grabbed) |
+| move | `v` | grabs the piece under the pointer; holding and moving drags it, release commits one undo step |
+| resize | `g` | a press **on an edge line** of a piece drags that edge; a press in the middle only selects |
+| delete | `x` | removes the piece under the pointer |
+
+Picking a piece from the palette arms it **and** switches to place mode. Closing the panel resumes
+the loop and runs the settle window, so leaving the editor plays a settled stage.
 
 ## Where a piece sits
 
@@ -32,6 +46,35 @@ the shipped layout. A piece can also be **turned**: structures, blocks and walls
 degrees, applied about the anchor to every body they produce, so a shelter tilts as one piece.
 Statics and scenery cannot turn — `LevelStatic` and `SceneryItem` have no angle in the level
 format.
+
+## Letting gravity run: settle
+
+Gravity does not run while the panel is open, so a piece you put in the air stays in the air. The
+**settle** button (key `s`) runs the same warmup window a shipped stage runs on load
+(`SETTLE_WARMUP_STEPS`, damage paused — docs/tuning.md), which is exactly what play will do to the
+arrangement:
+
+- floating pieces fall,
+- piles compress under their own weight,
+- a structure that cannot stand topples.
+
+After it, each piece is moved to where gravity left it, so the next press grabs what the canvas is
+showing rather than the position you typed. The settle is one undo step (`u` puts the authored
+positions back). Sizes and angles are untouched — gravity changes where a piece sits, not what it is.
+
+## Resizing by dragging an edge
+
+In resize mode a press within 18 units of an edge of a piece's footprint grabs that edge, and
+dragging it changes the piece's own size field, clamped to the same min/max the steppers use:
+
+| piece | dragging an edge changes |
+| --- | --- |
+| block, wall slab, platform, scenery | width (left/right) or height (top/bottom); the **opposite edge stays put**, so the centre slides |
+| ball, bird | radius — the drag distance from the anchor |
+| stack, shelter, tower, beam, bridge, barrier wall | the shape grows by **how far the edge moved**, about its centre; the base line does not move |
+
+A turned piece refuses a resize: its footprint is a projection of a tilted shape, so an edge drag
+would not mean what it looks like. Press `,` or `.` to bring the angle back to 0° first.
 
 ## The palette
 
@@ -63,13 +106,13 @@ needs is a bird and some structure.
 The selected piece gets its own section, grouped into **move buttons**, **Size & material**, and
 **Placement**:
 
-- **Drag it** on the stage. A held press grabs the piece and the pointer moves it; one drag is one
-  undo step.
+- **Drag it** on the stage, in move mode. A held press grabs the piece and the pointer moves it;
+  one drag is one undo step.
 - **left / right / up / down** step it 10 units. `up` is how you stack a piece on another one.
 - **Size & material** steppers: width, height, counts, material.
 - **Placement**: `centre height` / `base height` / `perch height`, and `rotate` for turnable kinds.
 - `[` and `]` nudge it sideways; `,` and `.` turn it 15°; `d` deletes; `u` undoes (20 deep);
-  `Enter` closes and plays.
+  `Enter` closes and plays; `s` settles.
 
 Every control carries a hover tooltip saying what it does and what the value means, and each
 section has a hint line under its heading.
@@ -97,12 +140,13 @@ legal.
 ## Where the code lives
 
 - `src/levels/draft.ts` — the model: pieces, anchors, per-kind fields, expansion (lift + rotate
-  about the anchor), footprints, `movePiece`, `clampToDraft`, validation, JSON round-trip.
-  Testable headless (`tests/draft.test.ts`).
+  about the anchor), footprints, `movePiece`, `grabEdge`/`resizePiece`, `clampToDraft`,
+  `pieceBodyMap`/`settleDraft`, validation, JSON round-trip. Testable headless (`tests/draft.test.ts`).
 - `src/ui/editor.ts` — the DOM panel, grouped into labelled sections with tooltips. It owns no
   simulation and no level data; its only route to the game is `onPreview(def)` →
   `game.loadLevel(loadLevel(def))` (`tests/editor.test.ts` drives it with a fake DOM). Previews
   during a drag are throttled so a 60 Hz pointer stream does not rebuild the world every frame.
-- `src/main.ts` — wiring: the `E` key, the HUD button, pointer routing while open (press grabs,
-  move drags, release settles), store-backed save/load, and the `window.__editor` seam the browser
-  test uses.
+- `src/main.ts` — wiring: the `E` key, the HUD button, the stopped loop while editing, pointer
+  routing while open (the tool decides what a press does), preview loads with `{ settle: false }`,
+  `onSettle` (run the warmup and read the live positions back), resume + settle on close, the cursor
+  per tool, and the `window.__editor` seam the browser test uses.

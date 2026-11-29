@@ -111,7 +111,9 @@
       text-align: left;
     }
     .editor-panel button:hover { background: rgba(110, 243, 255, 0.12); }
-    .editor-arm.is-active, .editor-piece.is-selected { background: rgba(110, 243, 255, 0.18); border-color: #6ef3ff; }
+    .editor-arm.is-active, .editor-tool.is-active, .editor-piece.is-selected { background: rgba(110, 243, 255, 0.18); border-color: #6ef3ff; }
+    /* The tool row is the mode indicator; the active one is lit, so a press is not a guess. */
+    .editor-tool { min-width: 74px; }
     .editor-delete { color: #ff7a7a; border-color: rgba(255, 122, 122, 0.4); }
     .editor-error { color: #ff7a7a; }
     .editor-warning { color: #ffd28a; }

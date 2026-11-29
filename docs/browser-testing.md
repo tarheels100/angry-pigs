@@ -43,7 +43,9 @@ size, so layout is assertable), `window.__trail`, `window.__debris`,
 `window.__music` (the stage engine: `playing()`, `info()` — running stage, recipe name, section,
 bar, intensity — `peak()` for the level on its output bus, `contextState()`, and `start(stageId)`),
 `window.__explosions` (blast count since load), `window.__steps()` (`loop.stepsTaken()`),
-and `window.__options()` (the persisted
+`window.__editor` (`isOpen`, `open`, `close`, `tool`, `setTool`, `settle`, `pointerDown`,
+`pointerMove`, `pointerUp`, `draft`, `exportJson` — enough to drive the panel with real mouse
+events, M26), and `window.__options()` (the persisted
 settings, so a reload can be asserted). Nothing in the game reads them.
 
 Cost: one dev dependency plus browser binaries, and `npm run test:browser` kept separate

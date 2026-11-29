@@ -10,14 +10,24 @@ import {
   draftToLevelDef,
   defaultPiece,
   emptyDraft,
+  grabEdge,
   movePiece,
   pieceAnchor,
   pieceAt,
+  pieceBodyMap,
   pieceFootprint,
   pieceSummary,
+  resizeFieldFor,
+  resizePiece,
+  settleDraft,
   validateDraft,
   withParam,
+  type BallPiece,
+  type BlockPiece,
   type Piece,
+  type SettledBody,
+  type StackPiece,
+  type TowerPiece,
 } from '../src/levels/draft.ts';
 import { GROUND_TOP } from '../src/levels/pieces.ts';
 
@@ -177,6 +187,101 @@ describe('draft model (M23)', () => {
     const back = draftFromDef(draftToLevelDef(withPieces([block]))).pieces.find((p) => p.kind === 'block')!;
     assert.equal(pieceAnchor(back).y, 500);
     assert.equal(back.angle, 30);
+  });
+
+  test('grabEdge reaches a small piece only near its edge', () => {
+    const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as Piece;
+    // Footprint 885..915 x 735..865: a narrow block, so its middle is not an edge.
+    assert.equal(grabEdge(block, { x: 900, y: 800 }), null, 'a middle press grabs nothing');
+    assert.equal(grabEdge(block, { x: 913, y: 800 }), 'right');
+    assert.equal(grabEdge(block, { x: 887, y: 820 }), 'left');
+    assert.equal(grabEdge(block, { x: 900, y: 737 }), 'top');
+    assert.equal(grabEdge(block, { x: 900, y: 863 }), 'bottom');
+    // A press must land on the edge line: reach is 18 units, so "near the edge" means on it.
+    const wall = { ...defaultPiece('wall', 900, 'w1'), y: 800 } as Piece;
+    assert.equal(grabEdge(wall, { x: pieceFootprint(wall).right - 10, y: 700 }), 'right');
+    assert.equal(grabEdge(wall, { x: pieceFootprint(wall).right + 25, y: 700 }), null, 'outside reach it is not a grab');
+  });
+
+  test('resizing a centre piece keeps the opposite edge fixed', () => {
+    const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as BlockPiece;
+    const grown = resizePiece(block, 'right', { x: 950, y: 800 });
+    assert.equal(grown.w, 65);
+    assert.equal(pieceAnchor(grown).x, 917.5, 'the centre slid right as the block grew from its left edge');
+    assert.equal(pieceFootprint(grown).left, pieceFootprint(block).left, 'the left edge did not move');
+    const shrunk = resizePiece(block, 'top', { x: 900, y: 820 });
+    assert.equal(shrunk.h, 45);
+    assert.equal(pieceAnchor(shrunk).y, 842.5);
+    assert.equal(pieceFootprint(shrunk).bottom, pieceFootprint(block).bottom, 'the bottom edge did not move');
+  });
+
+  test('resizing clamps to the field limits', () => {
+    const block = { ...defaultPiece('block', 900, 'b1'), y: 800 } as BlockPiece;
+    assert.equal(resizePiece(block, 'right', { x: 4000, y: 800 }).w, 160, 'width stops at the field max');
+    assert.equal(resizePiece(block, 'right', { x: 886, y: 800 }).w, 10, 'width stops at the field min');
+    const ball = { ...defaultPiece('ball', 900, 'ba1'), y: 800 } as BallPiece;
+    assert.equal(resizePiece(ball, 'right', { x: 940, y: 800 }).r, 40, 'a ball takes the drag distance as its radius');
+    assert.equal(resizePiece(ball, 'right', { x: 980, y: 800 }).r, 60, 'and stops at the field max');
+  });
+
+  test('a structure grows by the drag distance and keeps its base line', () => {
+    // A structure is authored around its centre x and stands on its base line, so pulling an edge
+    // grows the shape about that centre rather than pushing one side out.
+    const stack = { ...defaultPiece('stack', 1100, 's1'), y: 800 } as StackPiece;
+    const before = pieceFootprint(stack);
+    const grown = resizePiece(stack, 'right', { x: before.right + 40, y: 800 });
+    assert.equal(grown.w, 80, 'each block gained the 40 units the edge was dragged');
+    assert.equal(pieceAnchor(grown).x, pieceAnchor(stack).x, 'the pile stayed on its centre');
+    assert.ok(pieceFootprint(grown).right > before.right, 'the pile reached further right');
+    assert.ok(pieceFootprint(grown).left < before.left, 'and equally far left, about the same centre');
+    const tower = { ...defaultPiece('tower', 900, 't1'), y: 800 } as TowerPiece;
+    const taller = resizePiece(tower, 'top', { x: 900, y: pieceFootprint(tower).top - 100 });
+    assert.equal(taller.legHeight, 300, 'pulling the roof edge up lengthened the legs');
+    assert.equal(pieceAnchor(taller).y, 800, 'the tower still stands where it stood');
+  });
+
+  test('a turned piece cannot be resized', () => {
+    const block = { ...defaultPiece('block', 900, 'b1'), y: 800, angle: 20 } as Piece;
+    assert.equal(resizeFieldFor(block, 'right'), null, 'a rotated footprint has no draggable edge');
+    assert.equal(resizePiece(block, 'right', { x: 990, y: 800 }), block, 'the piece is returned unchanged');
+    assert.equal(resizeFieldFor({ ...block, angle: 0 }, 'right'), 'w');
+  });
+
+  test('pieceBodyMap names the ids the loader will make', () => {
+    const draft = emptyDraft('map-test');
+    draft.pieces.push({ ...defaultPiece('block', 900, 'b1'), y: 500 } as Piece);
+    draft.pieces.push({ ...defaultPiece('stack', 1100, 's1'), y: 800 } as Piece);
+    draft.pieces.push({ ...defaultPiece('bird', 1300, 'bi1'), y: 840 } as Piece);
+    const loaded = loadLevel(draftToLevelDef(draft));
+    const map = pieceBodyMap(draft);
+    // The editor reads positions back by id, so the ids must match the loader exactly.
+    assert.deepEqual([...loaded.bodies.map((b) => b.id)].sort(), [...map.keys()].sort());
+    assert.equal(map.get('static-0'), 'ground', 'the ground slab belongs to the static piece');
+    assert.equal(map.get('block-1'), 'b1');
+    assert.ok(map.get('block-2'), 'the pile got its own bodies');
+    assert.equal(map.get('bird-1'), 'bi1');
+  });
+
+  test('settleDraft moves each piece to the position gravity left it in', () => {
+    const draft = emptyDraft('settle-test');
+    draft.pieces.push({ ...defaultPiece('block', 900, 'b1'), y: 400 } as Piece);
+    draft.pieces.push({ ...defaultPiece('tower', 1100, 't1'), y: 800 } as Piece);
+    draft.pieces.push({ ...defaultPiece('bird', 1300, 'bi1'), y: 600 } as Piece);
+    const settled = settleDraft(draft, [
+      { id: 'block-1', x: 905, y: 820, halfWidth: 15, halfHeight: 65 },
+      // A structure takes the lowest body's bottom as its base line.
+      { id: 'block-2', x: 1080, y: 780, halfWidth: 10, halfHeight: 100 },
+      { id: 'block-3', x: 1120, y: 770, halfWidth: 10, halfHeight: 100 },
+      { id: 'bird-1', x: 1300, y: 820, radius: 20 },
+    ]);
+    assert.equal(pieceAnchor(settled.pieces.find((p) => p.kind === 'block')!).y, 820, 'a centre piece takes its body centre');
+    assert.equal(pieceAnchor(settled.pieces.find((p) => p.kind === 'tower')!).y, 880, 'the tower rests on its lowest body');
+    assert.equal(pieceAnchor(settled.pieces.find((p) => p.kind === 'bird')!).y, 840, 'a bird sits on its settled bottom');
+    assert.equal(settled.pieces.find((p) => p.kind === 'block')!.x, 905);
+    assert.ok(pieceFootprint(settled.pieces.find((p) => p.kind === 'tower')!).bottom <= 881);
+    // Sizes survive: gravity changes where a piece sits, not what it is.
+    assert.equal(settled.pieces.find((p) => p.kind === 'tower')!.legHeight, 200);
+    assert.equal(settled.pieces.find((p) => p.kind === 'static')!.y, 860, 'the ground slab never moved');
   });
 });
 

@@ -9,35 +9,63 @@ import {
   draftToJson,
   draftToLevelDef,
   emptyDraft,
+  grabEdge,
   movePiece,
   pieceAnchor,
   pieceAt,
   pieceParam,
   pieceSummary,
+  resizePiece,
+  settleDraft,
   validateDraft,
   withParam,
   type Draft,
   type FieldSpec,
   type Piece,
   type PieceKind,
+  type ResizeEdge,
+  type SettledBody,
 } from '../levels/draft.ts';
 
 /**
- * The level editor panel (M23, reorganized in M24). It is DOM chrome only: the model lives in
- * `src/levels/draft.ts`, and the only way it reaches the game is `onPreview`, which hands a
- * `LevelDef` to `game.loadLevel()`. So editing a stage uses the same loader, validation, and
- * physics as a shipped stage (docs/level-format.md).
+ * The level editor panel (M23, grouped in M24, tool modes in M26). It is DOM chrome only: the
+ * model lives in `src/levels/draft.ts`, and the only way it reaches the game is `onPreview`, which
+ * hands a `LevelDef` to `game.loadLevel()`. So editing a stage uses the same loader, validation,
+ * and physics as a shipped stage (docs/level-format.md).
  *
- * Two things changed in M24. Placement is free: a piece's anchor is wherever the pointer pressed,
- * and holding and moving drags the piece there. And the panel is grouped into labelled sections
- * with a hover tooltip on every control, because a tiled row of buttons is not a tool.
+ * M26 made a canvas press unambiguous. A **tool** decides what a press does — place, move, resize,
+ * or delete — instead of guessing from whether the pointer happened to land on a piece. Picking a
+ * piece from the palette arms it *and* selects the place tool; `v` grabs. While the panel is open
+ * the game's loop is stopped and previews load unsettled (docs/adr.md D46), so a piece put in the
+ * air stays in the air until the author presses settle.
  */
+
+/** What a canvas press does. */
+export type EditorTool = 'place' | 'move' | 'resize' | 'delete';
+
+/** The tools, in the order the panel shows them, with the key that selects each. */
+const TOOLS: Array<{ tool: EditorTool; label: string; key: string; tip: string }> = [
+  { tool: 'place', label: 'place', key: 'q', tip: 'a press puts the armed piece down at the pointer, even on top of another piece — that is how you stack. Pick a piece from the palette below to arm it.' },
+  { tool: 'move', label: 'move', key: 'v', tip: 'a press grabs the piece under the pointer and drags it. Pressing empty stage selects nothing.' },
+  { tool: 'resize', label: 'resize', key: 'g', tip: 'press on an edge line of a piece and drag it: width, height, radius, span, or leg height, depending on the piece. A press in the middle only selects. A turned piece cannot be resized.' },
+  { tool: 'delete', label: 'delete', key: 'x', tip: 'a press on a piece removes it. d deletes the selected piece too.' },
+];
+
+/** Canvas cursor per tool, so the pointer says what a press will do (main.ts sets it). */
+export const TOOL_CURSORS: Record<EditorTool, string> = {
+  place: 'copy',
+  move: 'move',
+  resize: 'nesw-resize',
+  delete: 'not-allowed',
+};
 
 export interface EditorDeps {
   /** Reload the edited level into the running game. Always a full `loadLevel`, never a patch. */
   onPreview(def: LevelDef): void;
   /** Close the panel and hand the pointer back to aiming. */
   onClose(): void;
+  /** Run the settle window, and report where gravity left each body (D46). */
+  onSettle(): SettledBody[];
   /** Persist the draft so a design survives a reload. */
   onSave(draft: Draft): void;
   /** A previously saved draft, or null. */
@@ -46,13 +74,21 @@ export interface EditorDeps {
   stageDefs(): LevelDef[];
   /** Message line for the HUD (the HUD owns the text, the editor does not). */
   onMessage(text: string): void;
+  /** The tool changed; presentation may reflect it (the canvas cursor). */
+  onTool?(tool: EditorTool): void;
 }
 
 export interface LevelEditor {
   open(): void;
   close(): void;
   isOpen(): boolean;
-  /** A canvas press while editing: place the armed piece, or select and start dragging one. */
+  /** The current cursor mode. */
+  tool(): EditorTool;
+  /** Choose a cursor mode. */
+  setTool(tool: EditorTool): void;
+  /** Run the settle window through the game (button and `s`). */
+  settle(): void;
+  /** A canvas press while editing: what it does depends on the tool. */
   pointerDown(point: { x: number; y: number }): void;
   /** A canvas move while editing: the dragged piece follows the pointer. */
   pointerMove(point: { x: number; y: number }): void;
@@ -107,6 +143,9 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   let armed: PieceKind = 'block';
   let selectedId: string | null = null;
   let draggingId: string | null = null;
+  /** An edge grabbed in resize mode; one undo entry per gesture, like a drag. */
+  let resizing: { id: string; edge: ResizeEdge } | null = null;
+  let tool: EditorTool = 'place';
   let lastPreviewAt = 0;
   let open = false;
   let seq = 0;
@@ -115,7 +154,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   panel.className = 'editor-panel';
   const title = document.createElement('div');
   title.className = 'editor-title';
-  const paletteSection = section('Place a piece', 'pick a piece, then press the stage; drag any piece to move it');
+  const toolSection = section('Tool', 'what a press on the stage does: q place, v move, g resize an edge, x delete, s settle');
+  const paletteSection = section('Place a piece', 'pick a piece, then press the stage; the press puts it exactly where the pointer is');
   const piecesSection = section('Pieces in the stage', 'click a row to select it; press d to delete, u to undo');
   const selectedSection = section('Selected piece', 'drag it on the stage, or step it below; [ ] nudge sideways, , and . turn it');
   const launcherSection = section('Launcher and ammo', 'the pigs the stage gets and how far the carriage can be pulled');
@@ -129,7 +169,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   // Only createElement / appendChild / removeChild / textContent / className / style / value, the
   // same subset src/ui/screens.ts uses, so the panel is testable with a fake DOM. Tooltips go
   // through the plain `title` property, which the stub tolerates.
-  for (const child of [title, paletteSection.root, piecesSection.root, selectedSection.root, launcherSection.root, draftSection.root, reportSection.root, exportBox]) {
+  for (const child of [title, toolSection.root, paletteSection.root, piecesSection.root, selectedSection.root, launcherSection.root, draftSection.root, reportSection.root, exportBox]) {
     panel.appendChild(child);
   }
   mount.appendChild(panel);
@@ -214,29 +254,67 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     render();
   }
 
+  /** Push the state a gesture starts from, so one drag or one edge pull is one undo step. */
+  function pushUndo(): void {
+    history.push(clone(draft));
+    if (history.length > UNDO_DEPTH) history.shift();
+  }
+
+  /** Preview on a throttle while a gesture is live, so a held press does not reload every frame. */
+  function previewThrottled(): void {
+    const now = Date.now();
+    if (now - lastPreviewAt >= PREVIEW_THROTTLE_MS) {
+      lastPreviewAt = now;
+      preview();
+    }
+  }
+
   /** A drag mutation: the draft changes without another undo entry, and previews on a throttle. */
   function dragTo(point: { x: number; y: number }): void {
     const id = draggingId;
     if (!id) return;
     const clamped = clampToDraft(draft, point);
     draft = { ...draft, pieces: draft.pieces.map((p) => (p.id === id ? movePiece(p, clamped) : p)) };
-    const now = Date.now();
-    if (now - lastPreviewAt >= PREVIEW_THROTTLE_MS) {
-      lastPreviewAt = now;
-      preview();
-    }
+    previewThrottled();
+    renderPieces();
+    renderSelected();
+  }
+
+  /** An edge pull: the piece's size field follows the pointer, still one undo entry. */
+  function resizeTo(point: { x: number; y: number }): void {
+    const grab = resizing;
+    if (!grab) return;
+    const piece = draft.pieces.find((p) => p.id === grab.id);
+    if (!piece) return;
+    const clamped = clampToDraft(draft, point);
+    const next = resizePiece(piece, grab.edge, clamped);
+    if (next === piece) return;
+    draft = { ...draft, pieces: draft.pieces.map((p) => (p.id === piece.id ? next : p)) };
+    previewThrottled();
     renderPieces();
     renderSelected();
   }
 
   function render(): void {
-    title.textContent = `level editor · ${draft.name}`;
+    title.textContent = `level editor · ${draft.name} · ${tool}`;
+    renderTool();
     renderPalette();
     renderPieces();
     renderSelected();
     renderLauncher();
     renderDraftActions();
     renderReport();
+  }
+
+  function renderTool(): void {
+    clear(toolSection.body);
+    const row = document.createElement('div');
+    row.className = 'editor-row';
+    for (const t of TOOLS) {
+      row.appendChild(button(`${t.label} [${t.key}]`, tool === t.tool ? 'editor-tool is-active' : 'editor-tool', () => setTool(t.tool), t.tip));
+    }
+    row.appendChild(button('settle [s]', 'editor-action', () => settle(), 'let gravity run on the stage as authored, then move each piece to where it came to rest (key s)'));
+    toolSection.body.appendChild(row);
   }
 
   function renderPalette(): void {
@@ -255,6 +333,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
         row.appendChild(
           button(`${PIECE_LABELS[kind] ?? kind}${shortcut}`, armed === kind ? 'editor-arm is-active' : 'editor-arm', () => {
             armed = kind;
+            // Arming a piece means you want to put one down, so the press becomes a placement.
+            setTool('place');
             render();
             deps.onMessage(`edit: placing ${PIECE_LABELS[kind]} — press the stage`);
           }, `${PIECE_TIPS[kind]}${shortcut ? ` Key ${index} arms it.` : ''}`),
@@ -271,7 +351,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       row.className = piece.id === selectedId ? 'editor-piece is-selected' : 'editor-piece';
       row.type = 'button';
       row.textContent = pieceSummary(piece);
-      row.title = 'Select this piece; drag it on the stage to move it, press d to delete it.';
+      row.title = 'Select this piece; with the move tool (v) drag it on the stage, press d to delete it.';
       row.addEventListener('click', () => {
         selectedId = piece.id;
         render();
@@ -296,7 +376,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     if (!piece) {
       const hint = document.createElement('div');
       hint.className = 'editor-hint';
-      hint.textContent = 'nothing selected — press a piece on the stage, or a row in the list';
+      hint.textContent = 'nothing selected — press a piece with the move tool (v), or a row in the list';
       selectedSection.body.appendChild(hint);
       return;
     }
@@ -370,7 +450,30 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     if (!piece) return;
     selectedId = null;
     draggingId = null;
+    resizing = null;
     commit({ ...draft, pieces: draft.pieces.filter((p) => p.id !== piece.id) });
+  }
+
+  /** Choose a cursor mode and tell presentation, so the canvas says what a press will do. */
+  function setTool(next: EditorTool): void {
+    tool = next;
+    draggingId = null;
+    resizing = null;
+    deps.onTool?.(next);
+    render();
+  }
+
+  /** Ask the game to settle the authored arrangement, then move each piece to where gravity left
+   * it, so editing continues from what the canvas actually shows (docs/adr.md D46). */
+  function settle(): void {
+    draggingId = null;
+    resizing = null;
+    const bodies = deps.onSettle();
+    pushUndo();
+    draft = settleDraft(draft, bodies);
+    preview();
+    render();
+    deps.onMessage('edit: settled — each piece now sits where gravity left it, u undoes the settle');
   }
 
   function renderLauncher(): void {
@@ -470,7 +573,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     if (open) return;
     open = true;
     panel.style.display = 'flex';
-    deps.onMessage('level editor: press the stage to place, drag to move, e to play');
+    deps.onTool?.(tool);
+    deps.onMessage('level editor: the tool decides what a press does — q place, v move, g resize, x delete, s settle');
     render();
   }
 
@@ -478,6 +582,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     if (!open) return;
     open = false;
     draggingId = null;
+    resizing = null;
     panel.style.display = 'none';
   }
 
@@ -494,32 +599,97 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     isOpen(): boolean {
       return open;
     },
+    tool(): EditorTool {
+      return tool;
+    },
+    setTool(next: EditorTool): void {
+      setTool(next);
+    },
+    settle(): void {
+      settle();
+    },
     pointerDown(point: { x: number; y: number }): void {
       const hit = pieceAt(draft, point);
-      if (hit && hit.kind !== 'static') {
-        // A press on an existing piece selects it and starts a drag; a press on empty stage
-        // (including on the ground slab) places the armed piece at that point.
+      if (tool === 'delete') {
+        if (!hit) {
+          deps.onMessage('edit: nothing under the pointer to delete');
+          return;
+        }
+        selectedId = null;
+        draggingId = null;
+        commit({ ...draft, pieces: draft.pieces.filter((p) => p.id !== hit.id) });
+        deps.onMessage(`edit: deleted ${PIECE_LABELS[hit.kind]} at ${Math.round(hit.x)}·${Math.round(pieceAnchor(hit).y)}`);
+        return;
+      }
+      if (tool === 'resize') {
+        if (!hit) {
+          deps.onMessage('edit: nothing under the pointer to resize');
+          return;
+        }
+        const edge = grabEdge(hit, point);
+        if (!edge) {
+          // A press in the middle of a piece selects it, so resize mode still shows what you are
+          // about to drag.
+          selectedId = hit.id;
+          render();
+          deps.onMessage(`edit: ${pieceSummary(hit)} — press closer to an edge to drag it`);
+          return;
+        }
+        if (hit.angle) {
+          deps.onMessage('edit: a turned piece cannot be resized — press , or . to bring it back to 0°');
+          return;
+        }
+        pushUndo();
+        selectedId = hit.id;
+        resizing = { id: hit.id, edge };
+        render();
+        deps.onMessage(`edit: dragging the ${edge} edge of ${PIECE_LABELS[hit.kind]}`);
+        return;
+      }
+      if (tool === 'move') {
+        if (!hit) {
+          selectedId = null;
+          render();
+          deps.onMessage('edit: nothing here — press q (or the place tool) to put a piece down');
+          return;
+        }
+        if (hit.kind === 'static') {
+          selectedId = hit.id;
+          render();
+          deps.onMessage('edit: ground and slabs move from the piece list, not from the stage');
+          return;
+        }
         // The drag's starting state is one undo step, not one per pointer move.
-        history.push(clone(draft));
-        if (history.length > UNDO_DEPTH) history.shift();
+        pushUndo();
         selectedId = hit.id;
         draggingId = hit.id;
         render();
         deps.onMessage(`edit: ${pieceSummary(hit)} — drag to move it`);
         return;
       }
+      // Place mode: the press always puts the armed piece down, even on top of another piece.
       seq += 1;
       const clamped = clampToDraft(draft, point);
       const piece = defaultPiece(armed, clamped.x, `p${seq}`, clamped.y);
       selectedId = piece.id;
       draggingId = piece.id;
       commit({ ...draft, pieces: [...draft.pieces, piece] });
-      deps.onMessage(`edit: placed ${PIECE_LABELS[armed]} at ${Math.round(piece.x)}·${Math.round(pieceAnchor(piece).y)}`);
+      deps.onMessage(`edit: placed ${PIECE_LABELS[armed]} at ${Math.round(piece.x)}·${Math.round(pieceAnchor(piece).y)} — hold and move to place it elsewhere`);
     },
     pointerMove(point: { x: number; y: number }): void {
-      dragTo(point);
+      if (resizing) resizeTo(point);
+      else dragTo(point);
     },
     pointerUp(): void {
+      const grab = resizing;
+      if (grab) {
+        const piece = draft.pieces.find((p) => p.id === grab.id);
+        resizing = null;
+        preview();
+        render();
+        if (piece) deps.onMessage(`edit: ${pieceSummary(piece)} resized`);
+        return;
+      }
       if (!draggingId) return;
       const piece = draft.pieces.find((p) => p.id === draggingId);
       draggingId = null;
@@ -536,6 +706,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       if (key === 'u') { undo(); return true; }
       if (key === 'd' || key === 'Delete') { deleteSelected(); return true; }
       if (key === 'Enter') { closePanel(); deps.onClose(); return true; }
+      if (key === 'q') { setTool('place'); deps.onMessage('edit: tool place — a press puts the armed piece down'); return true; }
+      if (key === 'v') { setTool('move'); deps.onMessage('edit: tool move — press a piece to grab it'); return true; }
+      if (key === 'g') { setTool('resize'); deps.onMessage('edit: tool resize — press near an edge and drag'); return true; }
+      if (key === 'x') { setTool('delete'); deps.onMessage('edit: tool delete — press a piece to remove it'); return true; }
+      if (key === 's') { settle(); return true; }
       if (key === '[') { moveSelected(-NUDGE, 0); return true; }
       if (key === ']') { moveSelected(NUDGE, 0); return true; }
       if (key === ',' || key === '<') { rotateSelected(-TURN); return true; }
@@ -543,7 +718,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       const digit = Number(key);
       if (Number.isInteger(digit) && digit >= 1 && digit <= PALETTE_GROUPS.flatMap((g) => g.kinds).length) {
         armed = PIECE_KINDS[digit - 1]!;
-        render();
+        setTool('place');
         deps.onMessage(`edit: placing ${PIECE_LABELS[armed]} — press the stage`);
         return true;
       }

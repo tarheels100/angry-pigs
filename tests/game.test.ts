@@ -537,3 +537,30 @@ test('a resolved round comes to rest instead of freezing in the air', () => {
   assert.deepEqual(floating(adapter, loaded.groundTop), [], 'nothing may float after a round ends');
   assert.ok(adapter.allSleeping(), 'a round that ended must come to rest');
 });
+
+test('a load can skip the settle warmup, and settle runs it on demand (D46)', () => {
+  // The level editor previews unsettled so a piece authored in the air stays in the air, and
+  // settles only when the author asks (docs/adr.md D46).
+  const floatDef: LevelDef = {
+    name: 'float',
+    bounds: { width: 2200, height: 900 },
+    cannon: { x: 120, y: 700, maxPull: 90, powerScale: 0.3, ammo: ['basic'] },
+    statics: [{ type: 'ground', x: 1100, y: 860, w: 2200, h: 40 }],
+    objects: [{ type: 'block', material: 'wood', x: 900, y: 400, w: 40, h: 40 }],
+    targets: [{ type: 'ball', material: 'glass', x: 1500, y: 820, r: 18, target: true }],
+    scenery: [],
+  };
+  const { game, adapter, loaded } = makeGame(floatDef);
+  // The ordinary load settles, as it always has: the authored height is not what play shows.
+  const afterWarmup = adapter.snapshot().find((e) => e.id === 'block-1')!;
+  assert.ok(afterWarmup.y > 400, `the warmup dropped the block: ${afterWarmup.y}`);
+
+  game.loadLevel(loaded, { settle: false });
+  const previewed = adapter.snapshot().find((e) => e.id === 'block-1')!;
+  assert.ok(Math.abs(previewed.y - 400) < 1, `an unsettled load keeps the authored height: ${previewed.y}`);
+
+  game.settle();
+  const settled = adapter.snapshot().find((e) => e.id === 'block-1')!;
+  assert.ok(settled.y > 500 && settled.y < loaded.groundTop, `gravity moved it down to rest: ${settled.y}`);
+  assert.deepEqual(floating(adapter, loaded.groundTop), [], 'settle leaves nothing floating');
+});

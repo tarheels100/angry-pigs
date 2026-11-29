@@ -589,3 +589,184 @@ export function pieceAt(draft: Draft, point: { x: number; y: number }): Piece | 
   }
   return null;
 }
+
+/**
+ * Resize by dragging an edge (M26). The editor's resize mode grabs the nearest edge of a piece's
+ * footprint and drags it; the size field that edge controls changes.
+ */
+export type ResizeEdge = 'left' | 'right' | 'top' | 'bottom';
+
+/** Kinds whose anchor is their centre, so resizing keeps the opposite edge where it was. */
+const CENTRE_KINDS: PieceKind[] = ['block', 'ball', 'prop', 'static'];
+
+/** Which size field an edge drag changes, per kind. `null` means there is nothing to drag. */
+const RESIZE_FIELDS: Record<PieceKind, { x: string | null; y: string | null }> = {
+  block: { x: 'w', y: 'h' },
+  ball: { x: 'r', y: 'r' },
+  bird: { x: 'r', y: 'r' },
+  stack: { x: 'w', y: 'h' },
+  hut: { x: 'width', y: 'height' },
+  tower: { x: 'width', y: 'legHeight' },
+  platform: { x: 'span', y: 'height' },
+  bridge: { x: 'span', y: 'height' },
+  wall: { x: 'courseW', y: 'courseH' },
+  prop: { x: 'w', y: 'h' },
+  static: { x: 'w', y: 'h' },
+};
+
+/**
+ * The field an edge drag would change, or null. A rotated piece is refused: its footprint is the
+ * axis-aligned projection of tilted bodies, so "its left edge" is not a line the drag could move.
+ * Turn the piece back to 0° first.
+ */
+export function resizeFieldFor(piece: Piece, edge: ResizeEdge): string | null {
+  if (piece.angle) return null;
+  const key = edge === 'left' || edge === 'right' ? RESIZE_FIELDS[piece.kind].x : RESIZE_FIELDS[piece.kind].y;
+  return key ?? null;
+}
+
+/**
+ * The nearest footprint edge within reach of the press, or null.
+ * Reach shrinks for a small piece, so pressing the middle of a narrow block selects it instead of
+ * grabbing an edge 15 units away.
+ */
+export function grabEdge(piece: Piece, point: { x: number; y: number }, slop = 18): ResizeEdge | null {
+  const fp = pieceFootprint(piece);
+  const reach = Math.max(6, Math.min(slop, 0.35 * Math.min(fp.right - fp.left, fp.bottom - fp.top)));
+  const edges: Array<[ResizeEdge, number]> = [
+    ['left', Math.abs(point.x - fp.left)],
+    ['right', Math.abs(point.x - fp.right)],
+    ['top', Math.abs(point.y - fp.top)],
+    ['bottom', Math.abs(point.y - fp.bottom)],
+  ];
+  let best: ResizeEdge | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const [edge, distance] of edges) {
+    if (distance <= reach) {
+      bestDistance = distance;
+      best = edge;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resize a piece by dragging `edge` to `point`, clamped to the field's own min/max.
+ * A centre piece (block, ball, prop, static) keeps the opposite edge fixed, so its anchor moves;
+ * a structure grows by how far the edge is dragged and its base line stays put; a bird or ball
+ * takes the drag distance as its radius.
+ */
+export function resizePiece<T extends Piece>(piece: T, edge: ResizeEdge, point: { x: number; y: number }): T {
+  const key = resizeFieldFor(piece, edge);
+  if (!key) return piece;
+  const field = PIECE_FIELDS[piece.kind].find((f) => f.key === key);
+  if (!field) return piece;
+  const clamp = (value: number): number => Math.min(field.max, Math.max(field.min, value));
+  const fp = pieceFootprint(piece);
+  const anchor = pieceAnchor(piece);
+  const horizontal = edge === 'left' || edge === 'right';
+  const write = (patch: Record<string, unknown>): T =>
+    ({ ...(piece as unknown as Record<string, unknown>), ...patch } as unknown as T);
+
+  if (piece.kind === 'ball' || piece.kind === 'bird') {
+    const radius = clamp(horizontal ? Math.abs(point.x - anchor.x) : Math.abs(point.y - anchor.y));
+    return write({ r: radius });
+  }
+  if (CENTRE_KINDS.includes(piece.kind)) {
+    // Absolute sizing: the dragged edge lands on the pointer, the opposite edge does not move.
+    if (edge === 'right') {
+      const w = clamp(point.x - fp.left);
+      return write({ [key]: w, x: fp.left + w / 2 });
+    }
+    if (edge === 'left') {
+      const w = clamp(fp.right - point.x);
+      return write({ [key]: w, x: fp.right - w / 2 });
+    }
+    if (edge === 'top') {
+      const h = clamp(fp.bottom - point.y);
+      return write({ [key]: h, y: fp.bottom - h / 2 });
+    }
+    const h = clamp(point.y - fp.top);
+    return write({ [key]: h, y: fp.top + h / 2 });
+  }
+  // Structures: grow by the drag distance. The footprint is the shape's extent, the field is the
+  // builder's parameter, so a course width or a leg height takes exactly how far the edge moved.
+  const delta = edge === 'right' ? point.x - fp.right
+    : edge === 'left' ? fp.left - point.x
+    : edge === 'top' ? fp.top - point.y
+    : point.y - fp.bottom;
+  const current = pieceParam(piece, key);
+  const base = typeof current === 'number' ? current : 0;
+  return write({ [key]: clamp(base + delta) });
+}
+
+/** A settled body, read out of the running game after gravity ran (docs/adr.md D46). */
+export interface SettledBody {
+  id: string;
+  x: number;
+  y: number;
+  halfWidth?: number;
+  halfHeight?: number;
+  radius?: number;
+}
+
+/**
+ * Attribute the loaded level's body ids to the pieces that produced them.
+ * The loader numbers ids sequentially per kind in def order (`static-i`, `block-n`, `ball-n`,
+ * `bird-n`), and `draftToLevelDef` appends a piece's bodies in piece order, so walking the pieces
+ * and counting the same way reproduces the loader's ids exactly.
+ */
+export function pieceBodyMap(draft: Draft): Map<string, string> {
+  const map = new Map<string, string>();
+  let staticIndex = 0;
+  let blockIndex = 0;
+  let birdIndex = 0;
+  for (const piece of draft.pieces) {
+    const expanded = expandPiece(piece);
+    for (const s of expanded.statics) map.set(`static-${staticIndex++}`, piece.id);
+    for (const o of expanded.objects) {
+      map.set(o.type === 'ball' ? `ball-${++blockIndex}` : `block-${++blockIndex}`, piece.id);
+    }
+    for (const t of expanded.targets) map.set(`bird-${++birdIndex}`, piece.id);
+  }
+  return map;
+}
+
+/**
+ * Move each piece to where gravity left it, after a settle (M26).
+ * A centre piece takes its body's settled centre; a structure or bird takes the lowest body's
+ * bottom as its base line and the average x as its centre, so the whole shape moves together.
+ * Sizes and angles stay authored — gravity changes where a piece sits, not what it is.
+ */
+export function settleDraft(draft: Draft, bodies: SettledBody[]): Draft {
+  const owner = pieceBodyMap(draft);
+  const byPiece = new Map<string, SettledBody[]>();
+  for (const body of bodies) {
+    const pieceId = owner.get(body.id);
+    if (!pieceId) continue;
+    byPiece.set(pieceId, [...(byPiece.get(pieceId) ?? []), body]);
+  }
+  const bottom = (b: SettledBody): number => b.y + (b.halfHeight ?? b.radius ?? 0);
+  const mean = (list: SettledBody[]): number => list.reduce((sum, b) => sum + b.x, 0) / list.length;
+
+  return {
+    ...draft,
+    pieces: draft.pieces.map((piece) => {
+      const list = byPiece.get(piece.id);
+      if (!list || list.length === 0) return piece;
+      const anchor = pieceAnchor(piece);
+      const next = { ...piece } as Piece & { x: number; y: number };
+      next.x = mean(list);
+      if (CENTRE_KINDS.includes(piece.kind)) {
+        // A single body is the piece; a multi-body prop takes its bodies' average centre.
+        const cy = list.reduce((sum, b) => sum + b.y, 0) / list.length;
+        next.y = clampToDraft(draft, { x: next.x, y: cy }).y;
+      } else {
+        // Structures and birds carry their base line, so they rest on what gravity left.
+        const perch = Math.max(...list.map(bottom));
+        next.y = clampToDraft(draft, { x: next.x, y: perch }).y;
+      }
+      return next as Piece;
+    }),
+  };
+}

@@ -63,6 +63,12 @@ export interface GameOptions {
   bus: EventBus;
 }
 
+/** Options for `loadLevel`. `settle: false` builds the level without the settle warmup, so bodies
+ * arrive exactly where the author put them (M26, docs/adr.md D46). Default settles, as always. */
+export interface LoadOptions {
+  settle?: boolean;
+}
+
 export interface Frame {
   entities: EntityRegistry;
   /** Present while the player is dragging the cannon. */
@@ -88,7 +94,13 @@ export interface Game {
   cancelAim(): void;
   /** Release the drag: fire the next pig if ammo remains. */
   releaseAim(): boolean;
-  loadLevel(level: LoadedLevel): void;
+  loadLevel(level: LoadedLevel, options?: LoadOptions): void;
+  /**
+   * Run the settle window now (docs/tuning.md `SETTLE_WARMUP_STEPS`), with impacts spending no
+   * health. The level editor uses it as its "settle" button: the same window a shipped load runs,
+   * so what gravity does to an authored arrangement is what play will do (docs/adr.md D46).
+   */
+  settle(steps?: number): void;
   restart(): void;
   /** World y of the ground surface, for presentation effects (debris heaps, M16). */
   groundTop(): number;
@@ -132,13 +144,13 @@ export function createGame(options: GameOptions): Game {
    * cannot chip a block's health before the player ever fires (notes: objects fell
    * slightly on first draw and started partly damaged).
    */
-  function warmup(): void {
+  function warmup(steps = SETTLE_WARMUP_STEPS): void {
     damagePaused = true;
-    for (let i = 0; i < SETTLE_WARMUP_STEPS; i++) adapter.step(1 / 60);
+    for (let i = 0; i < steps; i++) adapter.step(1 / 60);
     damagePaused = false;
   }
 
-  function buildLevel(): void {
+  function buildLevel(settle = true): void {
     // Ammo ids are pig type ids (M18). A level naming an unknown type is a content
     // error, not a silent fallback: it throws at load so authored stages cannot ship a
     // pig that does nothing.
@@ -146,7 +158,9 @@ export function createGame(options: GameOptions): Game {
       if (!isPigTypeId(id)) throw new Error(`level "${level.def.name}" has unknown pig type: ${id}`);
     }
     for (const body of level.bodies) adapter.addBody(body);
-    warmup();
+    // A preview load can skip the warmup, which is the only way a piece authored in the air stays
+    // in the air (docs/adr.md D46).
+    if (settle) warmup();
     bus.emit('levelLoaded', { levelId: level.def.name, name: level.def.name, ammo: level.ammo.length, bounds: level.def.bounds });
     rules.loadLevel(level.targetIds, level.ammo.length);
     refreshDisplay();
@@ -488,7 +502,7 @@ export function createGame(options: GameOptions): Game {
     return true;
   }
 
-  function loadLevel(next: LoadedLevel): void {
+  function loadLevel(next: LoadedLevel, options: LoadOptions = {}): void {
     for (const body of adapter.snapshot()) adapter.removeBody(body.id);
     pigs.clear();
     aiming = false;
@@ -501,7 +515,13 @@ export function createGame(options: GameOptions): Game {
     cannon = createCannon({ origin: next.cannonOrigin, maxPull: next.maxPull, powerScale: next.powerScale, ammo: next.ammo });
     rules = createRules({ targetIds: next.targetIds, ammo: next.ammo });
     trajectory = [];
-    buildLevel();
+    buildLevel(options.settle !== false);
+  }
+
+  /** Step the world until the authored arrangement arrives at rest, without spending health. */
+  function settle(steps = SETTLE_WARMUP_STEPS): void {
+    warmup(steps);
+    refreshDisplay();
   }
 
   /** Rebuild the level from its data: physics, registry, cannon, rules (M9 does retries). */
@@ -559,6 +579,7 @@ export function createGame(options: GameOptions): Game {
     cancelAim,
     releaseAim,
     loadLevel,
+    settle,
     restart,
   };
 }

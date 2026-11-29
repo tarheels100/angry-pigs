@@ -341,3 +341,23 @@ never repeats a shot that killed nothing. The single-shot sweep still measures t
       0 mismatches, `npm run test:browser` 33/33 (run twice).
 - [ ] Listening judgement for the six recipes still needs a human ear; headless Chromium has no
       audio output.
+
+## 11. Editor holds the stage, settles on demand, explicit tools (M26, D46)
+
+- [x] Editing is a hold: the loop stops while the panel is open and previews load with
+      `{ settle: false }`, so a piece put in the air stays there and a pile being built cannot
+      topple under the pointer. Shipped loads keep the warmup (default `settle: true`).
+- [x] `game.settle(steps)` runs the same window a shipped load runs, on demand; the button and `s`
+      call it, and the draft takes the settled positions back (`pieceBodyMap` + `settleDraft`) as
+      one undo step. Sizes and angles stay authored.
+- [x] Four canvas modes with tooltips and keys: place `q`, move `v`, resize `g`, delete `x`; the
+      canvas cursor shows the mode; picking a palette piece switches to place.
+- [x] Edge-drag resize (`grabEdge`, 18-unit reach) into the piece's own size field, clamped to the
+      stepper limits: opposite edge fixed for centre pieces, radius for ball/bird, growth about the
+      centre for structures. A turned piece refuses it with a message.
+- [x] Closing resumes the loop, restores the cursor, and settles, so leaving the editor hands back a
+      playable stage.
+- [x] Gates: `npm run check` green (207 headless tests), `npm run check:determinism` 144 combos /
+      0 mismatches, `npm run test:browser` 34/34.
+- [ ] Feel check still needs a human: whether the four modes and the settle button read as obvious
+      in one session, and whether resize reach (18 units) is generous enough for small pieces.

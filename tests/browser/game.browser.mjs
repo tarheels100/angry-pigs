@@ -818,9 +818,17 @@ test('the stage soundtrack makes sound, keeps moving, and follows the round (M25
     assert.equal(await page.evaluate(() => window.__music.info().error ?? null), null, 'the start produced sound');
 
     // Signal really reaches the engine's own output bus: not just a flag that a track was chosen.
-    // The intro is sparse (pads and pings), so the meter needs a few seconds of it.
-    await page.waitForFunction(() => window.__music.peak() > 0.001, null, { timeout: 9000 });
-    assert.ok(await page.evaluate(() => window.__music.peak()) > 0.001, 'the music bus is audible');
+    // The intro is sparse (pads and pings) and the meter decays between events, so the test samples
+    // the peak over a few seconds and asserts on the highest reading rather than one instant.
+    const audible = await page.evaluate(async () => {
+      let max = 0;
+      for (let i = 0; i < 40; i++) {
+        max = Math.max(max, window.__music.peak());
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
+      return max;
+    });
+    assert.ok(audible > 0.001, `the music bus is audible over a few seconds: peak ${audible}`);
 
     // The section graph advances, so the track is not one fixed loop replaying itself.
     const bar = await page.evaluate(() => window.__music.info().bar);
@@ -958,6 +966,9 @@ test('the editor groups its controls, drags a piece, and turns it (M24)', async 
     const at = await screenOf(page, { x: 900, y: 780 });
     await page.mouse.click(at.x, at.y);
     await page.waitForFunction(() => window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
+    // Grabbing is a tool, not a guess: `v` puts the pointer in move mode (M26).
+    await page.keyboard.press('v');
+    assert.equal(await page.evaluate(() => window.__editor.tool()), 'move', 'the move tool grabs');
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
     const lifted = await screenOf(page, { x: 900, y: 600 });
@@ -986,6 +997,78 @@ test('the editor groups its controls, drags a piece, and turns it (M24)', async 
 
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await waitShootable(page);
+    await fireShot(page, 60, -15);
+    await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
+  });
+});
+
+test('the editor holds the stage still, settles on demand, and drives its tools (M26)', async () => {
+  // D46: editing is a hold. The loop stops, previews load unsettled, and settle is an action.
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    // While editing, nothing steps: the stage cannot fall out from under the author.
+    const stepsBefore = await page.evaluate(() => window.__steps());
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(() => window.__steps()), stepsBefore, 'the loop does not step while editing');
+
+    await page.keyboard.press('9');
+    const ground = await screenOf(page, { x: 1200, y: 840 });
+    await page.mouse.click(ground.x, ground.y);
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 1, null, { timeout: 4000 });
+
+    // A block put in the air stays there, because gravity is not running.
+    await page.keyboard.press('1');
+    const air = await screenOf(page, { x: 900, y: 500 });
+    await page.mouse.click(air.x, air.y);
+    await page.waitForFunction(() => window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
+    const held = await page.evaluate(() => window.__game.entities.byKind('block').map((e) => e.y));
+    assert.equal(held.length, 1, 'the preview built the block');
+    assert.ok(Math.abs(held[0] - 500) <= 12, `a piece placed in the air stays in the air: y=${held[0]}`);
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'copy', 'place mode shows the placing cursor');
+
+    // Settle runs the same warmup a shipped stage runs, on demand.
+    await page.keyboard.press('s');
+    const settled = await page.evaluate(() => window.__game.entities.byKind('block').map((e) => e.y));
+    assert.ok(settled[0] > held[0] + 40, `settle dropped the block: ${held[0]} -> ${settled[0]}`);
+    assert.ok(settled[0] < 845, 'it rests on the ground, not through it');
+    assert.match(await hudText(page), /settled/);
+
+    // The draft took the settled position, so pressing what you see edits what you see.
+    const piece = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.ok(Math.abs(piece.y - settled[0]) <= 12, `the piece now sits where gravity left it: y=${piece.y}`);
+
+    // Resize mode drags an edge.
+    await page.keyboard.press('g');
+    assert.equal(await page.evaluate(() => window.__editor.tool()), 'resize');
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), 'nesw-resize', 'resize mode shows a resizing cursor');
+    const edge = await screenOf(page, { x: piece.x + piece.w / 2 - 4, y: piece.y });
+    await page.mouse.move(edge.x, edge.y);
+    await page.mouse.down();
+    assert.match(await hudText(page), /dragging the right edge/, 'pressing an edge starts a resize');
+    const wider = await screenOf(page, { x: piece.x + piece.w / 2 + 40, y: piece.y });
+    await page.mouse.move(wider.x, wider.y, { steps: 6 });
+    await page.mouse.up();
+    const grown = await page.evaluate(() => window.__editor.draft().pieces.find((p) => p.kind === 'block'));
+    assert.ok(grown.w > piece.w, `the edge drag widened the block: w=${piece.w} -> ${grown.w}`);
+
+    // Delete mode removes a piece.
+    await page.keyboard.press('x');
+    const centre = await screenOf(page, { x: grown.x, y: grown.y });
+    await page.mouse.click(centre.x, centre.y);
+    await page.waitForFunction(() => !window.__editor.draft().pieces.some((p) => p.kind === 'block'), null, { timeout: 2000 });
+
+    // Closing resumes the loop, restores the cursor, and hands the pointer back to aiming.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => document.querySelector('canvas')?.style.cursor), '', 'the canvas cursor goes back');
+    const resumed = await page.evaluate(() => window.__steps());
+    await page.waitForTimeout(250);
+    assert.ok(await page.evaluate(() => window.__steps()) > resumed, 'the loop runs again after closing');
+
     await waitShootable(page);
     await fireShot(page, 60, -15);
     await page.waitForFunction(() => window.__game.rules.snapshot().phase === 'in_flight', null, { timeout: 4000 });
