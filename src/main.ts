@@ -239,6 +239,7 @@ if (!canvas || !hudEl || !appEl) {
       screenToWorld: (p: { x: number; y: number }) => { x: number; y: number };
       /** Where the camera looks, so a pan can be asserted (M28). */
       position: () => { x: number; y: number };
+      panTo: (x: number, y: number) => void;
       /** Screen displacement the renderer translates by; `shake` lets a test displace the view. */
       shakeOffset: () => { x: number; y: number };
       shake: (strength: number) => void;
@@ -800,6 +801,7 @@ if (!canvas || !hudEl || !appEl) {
     worldToScreen: (p: { x: number; y: number }) => camera.worldToScreen(p),
     screenToWorld: (p: { x: number; y: number }) => camera.screenToWorld(p),
     position: () => camera.position(),
+    panTo: (x: number, y: number) => camera.panTo(x, y),
     shakeOffset: () => camera.shakeOffset(),
     shake: (strength: number) => camera.shake(strength),
   };

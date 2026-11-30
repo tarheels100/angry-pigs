@@ -98,9 +98,10 @@ what makes outlines and the pointer dot follow what you just did instead of show
 answer.
 
 The pointer dot tracks the **cursor**, not a held button: `PointerSource.onHover` reports moves with
-no button held and the editor repaints them (throttled). Aiming still ignores hover — the aim follows
-a drag, never the mouse — so the crosshair on the stage and the aim line are different things on
-purpose.
+no button held and the editor repaints them. The hover position is kept raw rather than clamped to
+the stage bounds, so the crosshair remains on the cursor even when the view is panned and the cursor
+is outside the stage rectangle. Aiming still ignores hover — the aim follows a drag, never the mouse —
+so the crosshair on the stage and the aim line are different things on purpose.
 
 ## Where a piece sits
 
@@ -284,7 +285,8 @@ step the launcher's max pull.
 
 ## Saving, loading, exporting
 
-- **save** writes the draft to `localStorage` (`angry-pigs:draft`); **load saved** reads it back.
+- **save** writes the draft to `localStorage` (`angry-pigs:draft`); **load saved** reads it back and
+  immediately previews it, so the rendered stage and the editable draft change together.
 - **export** puts the level JSON in the panel's read-only box — the same JSON `src/levels/lXX.ts`
   holds, so paste it into a new level file. `editor.exportJson()` returns the same text.
 - **open stage-XX** loads a shipped stage as a draft. Builder structures arrive as their expanded

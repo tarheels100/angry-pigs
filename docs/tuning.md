@@ -328,6 +328,14 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
 
 
+## M32 — editor pointer alignment and saved-draft preview (docs/adr.md D52)
+
+| measurement | value | source | purpose |
+| --- | --- | --- | --- |
+| hover coordinate clamp | none | `pointerHover` in `src/ui/editor.ts` | the crosshair stays on the mouse at every canvas x, including outside the stage rectangle |
+| browser alignment samples | 450, 520, 760, 1040, 1240 px | browser test | verifies the drawn crosshair is within 1 px of the cursor across the canvas |
+| saved-draft preview delay | 0 frames | **Load saved** action | the live stage changes in the same action as the piece list |
+
 ## M31 — editable stage dimensions (docs/adr.md D51)
 
 | measurement | value | source | purpose |

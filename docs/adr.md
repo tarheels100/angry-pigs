@@ -827,3 +827,21 @@ path. M31 makes the bounds explicit and editable instead of leaving authors to e
 
 Consequence: stage length and height are first-class editor controls, with both precise buttons
 and direct manipulation. See `docs/pushes/M31-editor-stage-dimension-controls.md`.
+
+## D52 (M32) — the editor pointer is unclamped and Load saved is a preview load
+
+Two editor inconsistencies shared one rule: the rendered world must describe the draft the user is
+editing.
+
+- **The hover pointer is not a draft coordinate.** The crosshair is a cursor annotation, not an
+  authorable object. `pointerHover` previously clamped its position to the stage bounds. With a
+  panned view, that made the crosshair stick to the stage's left edge; the farther the cursor was
+  from that edge, the larger the apparent horizontal offset. Hover now keeps the raw pointer world
+  position. Placement, movement, and resize continue to clamp where bounds are semantically relevant.
+- **Load saved previews the saved draft.** The action now replaces the draft, clears gesture state,
+  previews the resulting `LevelDef` immediately, and reframes when the saved bounds differ. The
+  rendered stage and the piece list therefore change together, and the loaded objects are selectable
+  without a Close and Play round trip.
+
+Consequence: editor chrome always describes the pointer and stage the user can see and edit. See
+`docs/pushes/M32-editor-preview-and-pointer-alignment.md`.

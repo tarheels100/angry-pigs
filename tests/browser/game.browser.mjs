@@ -167,6 +167,63 @@ test('resizing during a drag still completes the gesture', async () => {
   });
 });
 
+test('the editor crosshair tracks the mouse across the canvas (M32)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    const rect = await page.locator('#stage').boundingBox();
+    // Move the stage's left edge into the middle of the canvas. Hovering left of that edge used
+    // to clamp the crosshair to world x=0, making the error grow with distance from the edge.
+    await page.evaluate(() => window.__camera.panTo(0, window.__camera.position().y));
+    for (const x of [450, 520, 760, 1040, 1240]) {
+      await page.mouse.move(rect.x + x, rect.y + 300);
+      await page.waitForTimeout(20);
+      const state = await page.evaluate(() => {
+        const canvas = document.querySelector('#stage');
+        const box = canvas.getBoundingClientRect();
+        const pointer = window.__editor.overlay().pointer;
+        const drawn = pointer ? window.__camera.worldToScreen(pointer) : null;
+        return { pointer, drawn, boxLeft: box.left, boxWidth: box.width, cssWidth: canvas.clientWidth };
+      });
+      assert.ok(state.pointer, `the editor received the pointer at x=${x}`);
+      assert.ok(state.drawn, `the editor has a drawable pointer at x=${x}`);
+      assert.ok(Math.abs(state.drawn.x - x) <= 1, `the crosshair is at the cursor at x=${x}: ${JSON.stringify(state)}`);
+      assert.ok(Math.abs(state.boxWidth - state.cssWidth) <= 0.01, 'CSS and camera viewport widths agree');
+    }
+  });
+});
+
+test('Load saved replaces the rendered stage immediately (M32)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    // Author and save a distinctive stage, then replace the editor's stage and load the save back.
+    await page.keyboard.press('9');
+    const bird = await screenOf(page, { x: 900, y: 840 });
+    await page.mouse.click(bird.x, bird.y);
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 1, null, { timeout: 4000 });
+    await page.evaluate(() => [...document.querySelectorAll('.editor-panel button')].find((button) => button.textContent === 'save')?.click());
+    await page.evaluate(() => [...document.querySelectorAll('.editor-panel button')].find((button) => button.textContent === 'clear')?.click());
+    await page.waitForFunction(() => window.__editor.draft().pieces.length === 0, null, { timeout: 2000 });
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 0, null, { timeout: 4000 });
+
+    await page.evaluate(() => [...document.querySelectorAll('.editor-panel button')].find((button) => button.textContent === 'load saved')?.click());
+    await page.waitForFunction(() => window.__editor.draft().pieces.some((piece) => piece.kind === 'bird'), null, { timeout: 2000 });
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 1, null, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__game.entities.byKind('bird').length), 1, 'the rendered stage is the saved stage');
+
+    // It is editable now, without a close-and-play round trip.
+    await page.keyboard.press('Escape');
+    const savedBird = await page.evaluate(() => window.__editor.draft().pieces.find((piece) => piece.kind === 'bird'));
+    const at = await screenOf(page, { x: savedBird.x, y: savedBird.y - 20 });
+    await page.mouse.click(at.x, at.y);
+    assert.equal(await page.evaluate(() => window.__editor.selection().length), 1, 'the loaded bird is immediately selectable');
+  });
+});
+
 test('device pixel ratio maps the backing store', async () => {
   await withPage(async (page) => {
     await open(page, await baseUrl());

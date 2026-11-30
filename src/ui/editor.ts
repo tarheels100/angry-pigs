@@ -984,13 +984,22 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     row.appendChild(button('load saved', 'editor-action', () => {
       const saved = deps.onLoad();
       if (saved) {
+        const boundsChanged = saved.bounds.width !== draft.bounds.width || saved.bounds.height !== draft.bounds.height;
         draft = saved;
         selectedIds = [];
         draggingIds = [];
         dragOrigin = null;
         dragSnapshot = null;
+        resizing = null;
+        resizingBounds = null;
+        boundsResizeOrigin = null;
         history.length = 0;
+        // Load saved changes the whole stage, not only the list. Preview it now so the rendered
+        // world and the editable draft are the same thing immediately.
+        preview();
         render();
+        if (boundsChanged) deps.onBoundsChanged?.(draft.bounds);
+        deps.onMessage('edit: saved draft loaded');
       } else deps.onMessage('edit: no saved draft');
     }, 'read the draft back from this browser'));
     draftSection.body.appendChild(row);
@@ -1223,8 +1232,10 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     pointerHover(point: { x: number; y: number }): void {
       if (!open) return;
-      // Hover moves the crosshair only. A drag needs a held press, which `pointerDown` recorded.
-      pointer = clampToDraft(draft, point);
+      // Hover moves the crosshair only. Keep the raw pointer position: clamping it to the stage
+      // makes the crosshair stick to the stage edge, so its apparent offset grows with distance
+      // from that edge. Placement and drags clamp independently where the bounds matter.
+      pointer = point;
       deps.onRepaint?.();
     },
     pointerUp(): void {

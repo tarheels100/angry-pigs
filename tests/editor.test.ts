@@ -130,7 +130,11 @@ function makeEditor(): EditorFixture {
     onClose: (def) => { closed += 1; closedDefs.push(def); },
     onSettle: () => { settled += 1; return settleBodies; },
     onSave: () => {},
-    onLoad: () => emptyDraft('from-store'),
+    onLoad: () => {
+    const saved = emptyDraft('from-store');
+    saved.pieces = [{ id: 'saved-block', kind: 'block', x: 700, y: 500, material: 'wood', w: 40, h: 80 }];
+    return saved;
+  },
     stageDefs: () => LEVELS,
     onMessage: (text) => messages.push(text),
     onTool: (tool) => { tools.push(tool); },
@@ -590,6 +594,17 @@ describe('level editor UI (M23)', () => {
     assert.deepEqual(previews[previews.length - 1]!.bounds, { width: 3216, height: 1516 });
   });
 
+  test('Load saved immediately previews the saved draft (M32)', () => {
+    const { editor, mount, previews } = makeEditor();
+    editor.open();
+    findButton(mount, (text) => text === 'load saved')!.click();
+    assert.equal(editor.draft().pieces.length, 1);
+    assert.equal(editor.draft().pieces[0]!.id, 'saved-block');
+    const preview = previews[previews.length - 1]!;
+    assert.equal(preview.objects.length, 1, 'the rendered preview was replaced immediately');
+    assert.equal(preview.objects[0]!.x, 700);
+  });
+
   test('Clear removes the stage from the preview and from close-and-play (M30)', () => {
     const { editor, mount, previews, closedDefs } = makeEditor();
     editor.open();
@@ -820,6 +835,15 @@ describe('level editor UI (M23)', () => {
     assert.deepEqual(editor.overlay().pointer, { x: 760, y: 520 }, 'the crosshair follows the cursor');
     assert.ok(repaints() > painted, 'a hover repaints, so the dot is where the cursor is');
     assert.deepEqual(editor.draft().pieces.map((p) => pieceAnchor(p)), before, 'hover never moves a piece');
+  });
+
+  test('hover keeps the raw pointer position outside the stage bounds (M32)', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.pointerHover({ x: -180, y: 520 });
+    assert.deepEqual(editor.overlay().pointer, { x: -180, y: 520 }, 'the crosshair does not stick to the stage edge');
+    editor.pointerHover({ x: 2600, y: 520 });
+    assert.deepEqual(editor.overlay().pointer, { x: 2600, y: 520 }, 'the same is true past the right edge');
   });
 
   test('a group gets one material decision (M29)', () => {
