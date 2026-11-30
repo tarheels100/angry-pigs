@@ -22,7 +22,7 @@
 - [x] Add headless and browser regression coverage for clear, duplicate drag, bird variation, and expanded ground/limits.
 - [x] Update the editor/level-format/ADR/tuning documentation.
 - [x] Run `npm run check`, `npm run test:browser`, and `npm run check:determinism`.
-- [ ] Commit the completed work and push it.
+- [x] Commit the completed work and push it.
 
 ## Gates
 
@@ -49,3 +49,11 @@
 - 2026-11-27 — Added a 36000-unit ground shelf and `WORLD_MAX = 12000 x 3000`; expanded width, height, radius, span, and repeated-piece authoring limits. The normal shipped frame remains 2200 x 900.
 - 2026-11-27 — Duplicate now creates on mouse-down and keeps the copied group in drag state until mouse-up. New editor birds choose one of three silhouettes and either facing at random.
 - 2026-11-27 — Headless suite: 231 tests, 231 pass. Browser suite: 40 tests, 40 pass. Determinism: 144 combinations, 0 mismatches. Documentation updated in ADR D50, level-editor, level-format, and tuning.
+- 2026-11-27 — Committed as `2ccee3a` and pushed `main` to `origin/main`.
+
+## Closing outcome
+
+- All reported editor issues are fixed and covered by headless and browser regressions.
+- Gates: `npm run check` green; `npm run test:browser` green (40/40); `npm run check:determinism` green (144 combinations, 0 mismatches).
+- Final commit: `2ccee3a` (`M30: fix editor clear, ground, limits, duplicate, and birds`).
+- Deferred: none.
