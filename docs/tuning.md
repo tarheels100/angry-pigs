@@ -328,6 +328,24 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
 
 
+## M30 — editor stage foundations and expanded authoring limits (docs/adr.md D50)
+
+| measurement | value | source | purpose |
+| --- | --- | --- | --- |
+| normal camera frame | 2200 x 900 | `WORLD` | shipped-stage framing remains unchanged |
+| maximum editor stage | **12000 x 3000** | `WORLD_MAX` | greatly expanded length and height limits |
+| ground shelf width | **36000** units | `GROUND_WIDTH` | more than 16 normal stage widths; its ends are far outside the camera and bodies keep meeting the floor |
+| block / structure width | **6000** | `PIECE_FIELDS` | a large beam or wall can be authored in one piece |
+| block / scenery height | **3000** | `PIECE_FIELDS` | tall structures can be authored in a larger declared stage |
+| ball / bird radius | **1000** | `PIECE_FIELDS` | large targets and rolling balls |
+| bridge / platform span | **36000** | `PIECE_FIELDS` | a full-width deck or beam |
+
+The gameplay world and shipped stages remain 2200 x 900, so existing aiming, camera framing, and
+clearability sweeps are unchanged. The loader now widens every ground static to 36000 units, and
+editor stages may declare up to 12000 x 3000; body-centre validation still applies to each declared
+stage. Gate results: 231 headless tests, 40 browser tests, and 144 determinism combinations with 0
+mismatches.
+
 ## M29 — size caps, and what the stage itself bounds (docs/adr.md D49)
 
 M29 raised the authoring caps again and then measured where a body can actually live. The stage is

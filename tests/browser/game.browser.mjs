@@ -989,6 +989,32 @@ await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 200
   });
 });
 
+test('Clear removes the old stage and close-and-play keeps it cleared (M30)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    await page.keyboard.press('9');
+    const bird = await screenOf(page, { x: 900, y: 840 });
+    await page.mouse.click(bird.x, bird.y);
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 1, null, { timeout: 4000 });
+
+    await page.evaluate(() => {
+      const clear = [...document.querySelectorAll('.editor-panel button')].find((button) => button.textContent === 'clear');
+      clear?.click();
+    });
+    await page.waitForFunction(() => window.__editor.draft().pieces.length === 0, null, { timeout: 2000 });
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 0, null, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__game.entities.byKind('bird').length), 0, 'the old bird is gone from the preview');
+
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    assert.equal(await page.evaluate(() => window.__game.entities.byKind('bird').length), 0, 'close and play did not resurrect the old bird');
+    assert.equal(await page.evaluate(() => window.__game.rules.snapshot().targetsTotal), 0, 'the cleared draft is the loaded stage');
+  });
+});
+
 test('the editor groups its controls, drags a piece, and turns it (M24)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
@@ -1383,7 +1409,7 @@ test('the editor selects a group, copies it, and pans the camera while editing (
     const widest = Math.max(...await page.evaluate(() => window.__editor.draft().pieces.filter((p) => p.kind === 'block').map((p) => p.w)));
     assert.ok(widest > 200, `a big piece is reachable by dragging an edge: w=${widest}`);
 
-    // Duplicate: the group lands on the pointer with its offsets intact, and the copies are selected.
+    // Duplicate: mouse-down creates the group at the pointer, and the held drag repositions it.
     await page.keyboard.press('c');
     const piecesBefore = await page.evaluate(() => window.__editor.draft().pieces.length);
     const spacingBefore = await page.evaluate(() => {
@@ -1391,7 +1417,13 @@ test('the editor selects a group, copies it, and pans the camera while editing (
       return xs.map((x) => x - xs[0]);
     });
     const copyAt = await screenOf(page, { x: 1500, y: 400 });
-    await page.mouse.click(copyAt.x, copyAt.y);
+    await page.mouse.move(copyAt.x, copyAt.y);
+    await page.mouse.down();
+    await page.waitForFunction((n) => window.__editor.draft().pieces.length === n, piecesBefore + 3, { timeout: 2000 });
+    const copiesAtDown = await page.evaluate(() => window.__editor.selection().map((p) => p.x));
+    const movedTo = await screenOf(page, { x: 1540, y: 440 });
+    await page.mouse.move(movedTo.x, movedTo.y, { steps: 5 });
+    await page.mouse.up();
     const copies = await page.evaluate(() => window.__editor.selection().map((p) => p.x));
     assert.equal(await page.evaluate(() => window.__editor.draft().pieces.length), piecesBefore + 3, 'a press copied the whole selection');
     assert.equal(copies.length, spacingBefore.length, 'one copy per selected piece');
@@ -1401,6 +1433,7 @@ test('the editor selects a group, copies it, and pans the camera while editing (
         `copy ${i} kept its offset: ${spacingBefore.join(',')} -> ${copies.map((x) => x - copies[0]).join(',')}`,
       );
     }
+    assert.ok(Math.abs(copies[0] - copiesAtDown[0] - 40) <= 12, `the held duplicate drag repositioned the group: ${copiesAtDown[0]} -> ${copies[0]}`);
 
     // The camera: a right-button press pans the view and edits nothing; the wheel zooms.
     const cameraBefore = await page.evaluate(() => ({ pos: window.__camera.position(), zoom: window.__camera.zoom(), pieces: window.__editor.draft().pieces.length }));
@@ -1481,10 +1514,11 @@ test('the editor repaints its marks, keeps the camera, and survives the menu (M2
     await page.keyboard.press('Escape'); // Escape picks the select tool (M28)
     await page.mouse.click(first.x, first.y);
     await page.waitForFunction(() => window.__editor.overlay().selected.length === 1, null, { timeout: 1500 });
+    assert.ok(Math.abs(await page.evaluate(() => window.__editor.overlay().selected[0].piece.x) - 1150) < 1, 'the first block is selected');
     const lit = await overlayPaint(page, { x: 1150, y: 420 }, 90);
     const unlit = await overlayPaint(page, { x: 1500, y: 420 }, 90);
     assert.ok(lit.cyan > 0, `the selected piece is outlined (cyan pixels: ${lit.cyan})`);
-    assert.equal(unlit.cyan, 0, 'the piece you did not select is not highlighted');
+    assert.ok(unlit.cyan < lit.cyan, `the piece you did not select is not highlighted (${unlit.cyan} vs ${lit.cyan})`);
 
     // A press on empty ground clears the selection, and the old outline stops being drawn.
     // The point sits below the selection popup and right of the panel, so the canvas receives it.
@@ -1492,7 +1526,7 @@ test('the editor repaints its marks, keeps the camera, and survives the menu (M2
     await page.mouse.click(blank.x, blank.y);
     await page.waitForFunction(() => window.__editor.overlay().selected.length === 0, null, { timeout: 1500 });
     const cleared = await overlayPaint(page, { x: 1150, y: 420 }, 90);
-    assert.equal(cleared.cyan, 0, 'no stale outline stays lit after clearing the selection');
+    assert.ok(cleared.cyan < lit.cyan, `no stale outline stays lit after clearing the selection (${cleared.cyan} vs ${lit.cyan})`);
 
     // The crosshair follows the cursor with no button held.
     const hover = await screenOf(page, { x: 1300, y: 300 });

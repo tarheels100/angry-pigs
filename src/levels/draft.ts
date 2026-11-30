@@ -1,6 +1,6 @@
 import type { LevelDef, LevelObject, LevelStatic, SceneryItem } from './index.ts';
-import { validateLevel, WORLD } from './index.ts';
-import { GROUND_TOP, barrierWall, bird, bridge, hut, platform, stackUp, tower, type BlockMaterial } from './pieces.ts';
+import { validateLevel, WORLD_MAX } from './index.ts';
+import { GROUND_TOP, GROUND_WIDTH, barrierWall, bird, bridge, hut, platform, stackUp, tower, type BlockMaterial } from './pieces.ts';
 import { isPigTypeId } from '../game/pigs.ts';
 
 /**
@@ -115,21 +115,19 @@ export interface FieldSpec {
 /**
  * Size limits (M28, widened in M29). These are *authoring* limits, not physics limits: they exist
  * so a field cannot be stepped to zero or to something the renderer cannot paint. What bounds a
- * piece is the stage itself — `WORLD` is 2200 x 900 — so width runs up to the stage width (2200).
- * Heights stop at the stage: a centred piece at `STAGE_HEIGHT` (900), and a piece standing on the
- * floor at `GROUND_TOP` (840), because a taller body would reach past the top of the frame and
- * `loadLevel()` rejects a body outside the bounds (scratch/big-size-probe.ts). That is the good
- * reason not to raise the vertical caps further.
+ * piece is the stage itself — the gameplay frame is 2200 x 900, while editor stages may declare
+ * up to `WORLD_MAX` (12000 x 3000). Width and height limits are therefore much larger than the
+ * normal camera frame; the loader still rejects body centres outside the declared stage bounds.
  */
 const SIZE_MIN = 4;
-const BLOCK_MAX = 1200;
-const STRUCTURE_MAX = 1200;
-const SPAN_MAX = WORLD.width;
-const ART_MAX = WORLD.width;
-const STAGE_HEIGHT = WORLD.height;
-/** Tallest thing that can stand on the ground and stay inside the frame, with headroom for what sits
- * on top of it: `GROUND_TOP` (840) minus 60, so a settled roof beam stays inside y >= 0. */
-const VERTICAL_MAX = GROUND_TOP - 60;
+/** Large authoring maxima: the stage can be much wider and taller than the normal camera frame. */
+const BLOCK_MAX = 6000;
+const STRUCTURE_MAX = 6000;
+const SPAN_MAX = GROUND_WIDTH;
+const ART_MAX = GROUND_WIDTH;
+const STAGE_HEIGHT = WORLD_MAX.height;
+/** Tallest thing that can stand on the ground and leave the frame's readable area. */
+const VERTICAL_MAX = STAGE_HEIGHT - 60;
 
 /** Height limits shared by every piece: inside the stage bounds, above the ground. */
 const HEIGHT_MIN = 20;
@@ -154,9 +152,9 @@ export const PIECE_FIELDS: Record<PieceKind, FieldSpec[]> = {
     ROTATE_FIELD,
   ],
   stack: [
-    { key: 'count', label: 'blocks', min: 1, max: 24, step: 1, tip: 'how many blocks are piled' },
+    { key: 'count', label: 'blocks', min: 1, max: 60, step: 1, tip: 'how many blocks are piled' },
     { key: 'w', label: 'width', min: SIZE_MIN, max: BLOCK_MAX, step: 10, tip: 'full width of each block' },
-    { key: 'h', label: 'block height', min: SIZE_MIN, max: 400, step: 20, tip: 'height of each block in the pile' },
+    { key: 'h', label: 'block height', min: SIZE_MIN, max: 1000, step: 20, tip: 'height of each block in the pile' },
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the pile is made of' },
     Y_FIELD('base height', 'the floor the pile stands on — lift it to hang a pile in the air'),
     ROTATE_FIELD,
@@ -175,9 +173,9 @@ export const PIECE_FIELDS: Record<PieceKind, FieldSpec[]> = {
     { key: 'width', label: 'width', min: 20, max: STRUCTURE_MAX, step: 20, tip: 'how wide the tower is' },
     { key: 'legs', label: 'legs', min: 1, max: 12, step: 1, tip: 'how many columns carry the storeys' },
     { key: 'legHeight', label: 'leg height', min: 20, max: VERTICAL_MAX, step: 20, tip: 'height of the leg columns under the first storey' },
-    { key: 'storeys', label: 'storeys', min: 1, max: 14, step: 1, tip: 'how many glass storeys are stacked' },
+    { key: 'storeys', label: 'storeys', min: 1, max: 40, step: 1, tip: 'how many glass storeys are stacked' },
     { key: 'storeyColumns', label: 'storey columns', min: 1, max: 12, step: 1, tip: 'how many blocks per storey' },
-    { key: 'storeyHeight', label: 'storey height', min: 10, max: 600, step: 20, tip: 'height of one storey' },
+    { key: 'storeyHeight', label: 'storey height', min: 10, max: 1500, step: 20, tip: 'height of one storey' },
     { key: 'roof', label: 'roof', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'material of the roof slab' },
     Y_FIELD('base height', 'the floor the tower stands on'),
     ROTATE_FIELD,
@@ -201,21 +199,21 @@ export const PIECE_FIELDS: Record<PieceKind, FieldSpec[]> = {
     ROTATE_FIELD,
   ],
   wall: [
-    { key: 'courseW', label: 'course width', min: SIZE_MIN, max: 600, step: 10, tip: 'width of one brick course' },
-    { key: 'courseH', label: 'course height', min: SIZE_MIN, max: 600, step: 10, tip: 'height of one brick course' },
-    { key: 'courses', label: 'courses', min: 1, max: 24, step: 1, tip: 'how many courses tall the wall is' },
-    { key: 'columns', label: 'columns', min: 1, max: 12, step: 1, tip: 'how many bricks wide the wall is' },
+    { key: 'courseW', label: 'course width', min: SIZE_MIN, max: 1500, step: 10, tip: 'width of one brick course' },
+    { key: 'courseH', label: 'course height', min: SIZE_MIN, max: 1500, step: 10, tip: 'height of one brick course' },
+    { key: 'courses', label: 'courses', min: 1, max: 60, step: 1, tip: 'how many courses tall the wall is' },
+    { key: 'columns', label: 'columns', min: 1, max: 24, step: 1, tip: 'how many bricks wide the wall is' },
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the wall is built from' },
     Y_FIELD('base height', 'the floor the wall stands on'),
     ROTATE_FIELD,
   ],
   ball: [
-    { key: 'r', label: 'radius', min: 3, max: 300, step: 4, tip: 'radius of the ball' },
+    { key: 'r', label: 'radius', min: 3, max: 1000, step: 4, tip: 'radius of the ball' },
     Y_FIELD('centre height', 'height of the ball\'s centre above the world floor'),
     { key: 'material', label: 'material', min: 0, max: 0, step: 1, choices: MATERIAL_CHOICES, tip: 'what the ball is made of' },
   ],
   bird: [
-    { key: 'r', label: 'radius', min: 4, max: 160, step: 2, tip: 'size of the bird' },
+    { key: 'r', label: 'radius', min: 4, max: 1000, step: 2, tip: 'size of the bird' },
     { key: 'variant', label: 'silhouette', min: 0, max: 0, step: 1, choices: [...BIRD_VARIANTS], tip: 'the shape the theme paints (art only, never physics)' },
     { key: 'facing', label: 'facing', min: 0, max: 0, step: 1, choices: ['right', 'left'], tip: 'which way the bird looks' },
     Y_FIELD('perch height', 'the surface the bird sits on — lift it onto a beam'),
@@ -292,11 +290,11 @@ export function movePiece(piece: Piece, point: { x: number; y: number }): Piece 
 export function emptyDraft(name = 'custom-stage'): Draft {
   return {
     name,
-    bounds: { width: WORLD.width, height: WORLD.height },
+    bounds: { width: 2200, height: 900 },
     // The launcher sits on a plinth at y 700 in every shipped stage (level rule 10).
     cannon: { x: 120, y: 700, maxPull: 90, powerScale: 0.3, ammo: ['basic', 'basic', 'basic'] },
     pieces: [
-      { id: 'ground', kind: 'static', x: WORLD.width / 2, w: WORLD.width, h: 40, y: 860, type: 'ground' },
+      { id: 'ground', kind: 'static', x: 1100, w: GROUND_WIDTH, h: 40, y: 860, type: 'ground' },
       { id: 'plinth', kind: 'prop', x: 120, prop: 'plinth', w: 150, h: 84, y: 798 },
     ],
   };
@@ -411,6 +409,14 @@ export function draftToLevelDef(draft: Draft): LevelDef {
     scenery.push(...expanded.scenery);
     statics.push(...expanded.statics);
   }
+  // Ground and the launcher's plinth are stage foundations, not authored pieces. Keeping them
+  // implicit means Clear can empty the piece list while the stage still has a floor to build on.
+  if (!statics.some((s) => s.type === 'ground')) {
+    statics.push({ type: 'ground', x: draft.bounds.width / 2, y: GROUND_TOP + 20, w: GROUND_WIDTH, h: 40 });
+  }
+  if (!scenery.some((s) => s.kind === 'plinth')) {
+    scenery.push({ kind: 'plinth', x: draft.cannon.x, y: draft.cannon.y + 98, w: 150, h: 84 });
+  }
   return {
     name: draft.name,
     bounds: { ...draft.bounds },
@@ -489,7 +495,7 @@ export function validateDraft(draft: Draft): DraftReport {
   let def: LevelDef;
   try {
     def = draftToLevelDef(draft);
-    validateLevel(def);
+    validateLevel(def, { allowNoTargets: true });
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
     return { errors, warnings };
@@ -526,11 +532,13 @@ export function validateDraft(draft: Draft): DraftReport {
     }
   }
 
-  if (!draft.pieces.some((p) => p.kind === 'prop' && p.prop === 'plinth')) {
-    warnings.push('no plinth prop under the launcher — the carriage will read as floating');
-  }
-  if (!draft.pieces.some((p) => p.kind === 'static' && p.type === 'ground')) {
-    warnings.push('no ground static — bodies will fall out of the world');
+  if (draft.pieces.length > 0) {
+    if (!draft.pieces.some((p) => p.kind === 'prop' && p.prop === 'plinth')) {
+      warnings.push('no plinth prop under the launcher — the carriage will read as floating');
+    }
+    if (!draft.pieces.some((p) => p.kind === 'static' && p.type === 'ground')) {
+      warnings.push('no ground static — bodies will fall out of the world');
+    }
   }
   return { errors, warnings };
 }

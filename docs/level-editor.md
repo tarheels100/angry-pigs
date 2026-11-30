@@ -27,7 +27,7 @@ a guess about what you meant.
 | move | `v` | grabs the piece under the pointer; holding and moving drags it — **every selected piece moves by the same offset** — release commits one undo step |
 | resize | `g` | a press **on an edge square** of a piece drags that edge; the same amount is added to every other selected piece; a press in the middle only selects |
 | delete | `x` | removes the piece under the pointer, or the whole selection if there is one |
-| duplicate | `c` | copies the selection onto the pressed point, keeping the offsets between pieces; the copies become the selection |
+| duplicate | `c` | mouse-down copies the selection onto the pressed point, keeping the offsets between pieces; hold and move to reposition the copies; mouse-up commits them |
 
 Picking a piece from the palette arms it **and** switches to place mode. Closing the panel resumes
 the loop and runs the settle window, so leaving the editor plays a settled stage.
@@ -49,8 +49,8 @@ pointer moves land the group at one place instead of stacking every delta.
 
 **Duplicate** (`c`, or the copy button in the popup) puts a copy of each selected piece at the pressed
 point, preserving the offsets between them around the group's mean anchor; the copies are the new
-selection, so you can immediately move or resize the copy. Copying carries the piece's size, material,
-and angle.
+selection. On the canvas, mouse-down creates them and the held pointer drags the group to its final
+position; mouse-up commits it. Copying carries the piece's size, material, and angle.
 
 The controls for the selection live in a **popup** at the top right (`.editor-selection`), not in the
 main panel. It appears only while something is selected, takes only the height its content needs, and
@@ -152,29 +152,30 @@ its own axes rather than the screen's:
 ### Size limits
 
 The limits are wide enough to build a real stage out of single pieces, and every field stays positive
-so physics stays valid (`SIZE_MIN` is the shared floor in `src/levels/draft.ts`). Widths run to the
-stage width; heights stop at the frame, because `loadLevel()` rejects a body outside the bounds
-(`scratch/big-size-probe.ts`, `docs/tuning.md`):
+so physics stays valid (`SIZE_MIN` is the shared floor in `src/levels/draft.ts`). Editor stages may
+declare up to 12000 x 3000 (`WORLD_MAX`), while the normal gameplay frame remains 2200 x 900. Widths
+and heights are therefore much larger than the camera frame; `loadLevel()` still checks that every
+body centre is inside the declared stage bounds (`scratch/big-size-probe.ts`, `docs/tuning.md`):
 
 | field | min | max |
 | --- | --- | --- |
-| block width | 4 | 1200 |
-| block height | 4 | 900 (`STAGE_HEIGHT`) |
-| ball radius | 3 | 300 |
-| bird radius | 4 | 160 |
-| stack / tower count | 1 | 24 / 14 | block height 4..400, storey height 10..600 |
-| shelter inside width | 20 | 1200 | leg height and screen height 20..780 |
-| tower width | 20 | 1200 | leg height 20..780 |
-| platform / bridge span | 20 / 40 | 2200 (`WORLD.width`) | leg and pier height 20..780 |
-| wall course | 4 | 600 each | 1..24 courses, 1..12 columns |
-| scenery width | 10 | 2200 | height 10..900 |
-| static slab width / height | 20 | 2200 / 900 |
+| block width | 4 | 6000 |
+| block height | 4 | 3000 (`WORLD_MAX.height`) |
+| ball radius | 3 | 1000 |
+| bird radius | 4 | 1000 |
+| stack / tower count | 1 | 60 / 40 | block height 4..1000, storey height 10..1500 |
+| shelter inside width | 20 | 6000 | leg height and screen height 20..2940 |
+| tower width | 20 | 6000 | leg height 20..2940 |
+| platform / bridge span | 20 / 40 | 36000 | leg and pier height 20..2940 |
+| wall course | 4 | 1500 each | 1..60 courses, 1..24 columns |
+| scenery width | 10 | 36000 | height 10..3000 |
+| static slab width / height | 20 | 36000 / 3000 |
 
-A piece standing on the floor caps its legs, piers, and screen at **780** (`VERTICAL_MAX`,
-`GROUND_TOP - 60`): at 840 the roof beam of a maximum-height shelter settled at y −10, off the frame;
-with 60 units of headroom it settles at y 50.
+A piece standing on the floor can use up to **2940** (`VERTICAL_MAX`, `WORLD_MAX.height - 60`) for its
+legs, piers, and screen. This is an authoring limit for a larger declared stage; the normal 900-unit
+camera frame still pans and zooms while editing.
 
-Both steppers and edge drags reach the limits; the drag path is what makes a 1200-wide block or a
+Both steppers and edge drags reach the limits; the drag path is what makes a 6000-wide block or a
 full-width deck practical, since typing a value into a field is slow.
 
 ## What the stage shows about the edit
@@ -223,8 +224,9 @@ grouped in, and every palette button prints its own key so the shortcut you read
 works. Before M29 the keys followed the grouping, so pressing `3` armed a ball while the panel said
 shelter.
 
-A new draft starts with the ground and the launcher's plinth, so the first thing a blank stage
-needs is a bird and some structure.
+A new draft starts with the ground and the launcher's plinth. **Clear** empties the authored piece list;
+ground and plinth are stage foundations and remain available implicitly. The first thing a blank
+stage needs is then a bird and some structure.
 
 ## Editing pieces
 
@@ -245,7 +247,8 @@ The popup holds the controls for the selection. With one piece it is grouped int
   retunes a whole arrangement; pieces with no material field are left alone.
 - **Placement**: `centre height` / `base height` / `perch height`, and `rotate` for turnable kinds.
 - **Turn** — `⟲ ⟳` step 15° (`,` `.`), `Shift+, Shift+.` quarter-turn 90°, `⊥ straighten`.
-- **Copy** duplicates the selection onto the pointer; **delete** removes it. Delete also sits in the
+- **Copy** duplicates the selection onto the pointer; on the canvas the copies remain draggable until
+  mouse-up. **Delete** removes it. Delete also sits in the
   main panel's own section below everything else, so a selection never pushes the launcher or report
   down.
 - `[` and `]` nudge sideways; `d` deletes; `u` or `Ctrl+Z` undoes (20 deep); `Escape` selects; `Enter`

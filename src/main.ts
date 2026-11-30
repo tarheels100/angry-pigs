@@ -371,14 +371,15 @@ if (!canvas || !hudEl || !appEl) {
         // A preview is an ordinary load through the loader and builders, but **unsettled**: while
         // the panel is open a piece the author put in the air stays in the air, and nothing knocks
         // another piece over (docs/adr.md D46). The loop is stopped, so the frame is drawn once.
-        game.loadLevel(loadLevel(def), { settle: false });
+        game.loadLevel(loadLevel(def, { allowNoTargets: true }), { settle: false });
         hud.setLevel(`edit · ${def.name}`);
         repaint?.();
       },
-      onClose: () => {
-        // Play what was authored: run the settle window, restore the stage label, hand the pointer
-        // back to aiming, and resume the loop.
-        game.settle();
+      onClose: (def) => {
+        // Play exactly what was authored. Reloading here matters after Clear: the editor preview
+        // may be targetless, and settling the previously loaded stage would resurrect old bodies.
+        game.loadLevel(loadLevel(def, { allowNoTargets: true }));
+        // Restore the stage label, hand the pointer back to aiming, and resume the loop.
         hud.setLevel(levelLabel(levelIndex));
         hud.message(null);
         canvas.style.cursor = '';

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { LEVELS, WORLD, SCENERY_KINDS, loadLevel, levelAt, validateLevel, type LevelDef } from '../src/levels/index.ts';
+import { LEVELS, WORLD, WORLD_MAX, SCENERY_KINDS, loadLevel, levelAt, validateLevel, type LevelDef } from '../src/levels/index.ts';
+import { GROUND_WIDTH } from '../src/levels/pieces.ts';
 import { createPhysicsAdapter } from '../src/physics/adapter.ts';
 import { createEventBus } from '../src/core/eventBus.ts';
 import { createGame } from '../src/game/game.ts';
@@ -22,16 +23,25 @@ test('every bundled level loads and validates', () => {
   assert.equal(new Set(names).size, names.length, 'stage names are unique');
 });
 
+test('the ground extends far beyond every playable stage (M30)', () => {
+  for (const def of LEVELS) {
+    const ground = loadLevel(def).bodies.find((b) => b.kind === 'ground');
+    assert.ok(ground);
+    assert.equal(ground!.halfWidth! * 2, GROUND_WIDTH, `${def.name} has a quasi-infinite ground shelf`);
+    assert.ok(GROUND_WIDTH > def.bounds.width * 4, `${def.name}'s ground edge is far outside the camera frame`);
+  }
+});
+
 test('bounds larger than the world are rejected (D13)', () => {
   const def: LevelDef = {
     name: 'too-wide',
-    bounds: { width: WORLD.width + 1, height: WORLD.height },
+    bounds: { width: WORLD_MAX.width + 1, height: WORLD_MAX.height },
     cannon: { x: 100, y: 400, maxPull: 90, powerScale: 0.22, ammo: ['basic'] },
     statics: [{ type: 'ground', x: 800, y: 860, w: 1600, h: 40 }],
     objects: [],
     targets: [{ type: 'ball', material: 'feather', x: 400, y: 400, r: 20, target: true }],
   };
-  assert.throws(() => validateLevel(def), /exceeds the world/);
+  assert.throws(() => validateLevel(def), /exceeds the authoring limit/);
 });
 
 test('levelAt wraps and indexes the roster', () => {

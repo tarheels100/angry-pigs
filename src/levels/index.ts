@@ -1,5 +1,6 @@
 import type { EntityKind, MaterialId, ShapeId } from '../core/types.ts';
 import type { BodyInit } from '../physics/adapter.ts';
+import { GROUND_WIDTH } from './pieces.ts';
 import { LEVEL_01 } from './l01.ts';
 import { LEVEL_02 } from './l02.ts';
 import { LEVEL_03 } from './l03.ts';
@@ -102,6 +103,9 @@ class LevelError extends Error {
  */
 export const WORLD = { width: 2200, height: 900 };
 
+/** Maximum dimensions an editor-authored stage may declare. The gameplay world stays at 2200 x 900. */
+export const WORLD_MAX = { width: 12000, height: 3000 };
+
 export const LEVELS: LevelDef[] = [LEVEL_01, LEVEL_02, LEVEL_03, LEVEL_04, LEVEL_05, LEVEL_06];
 
 export function levelAt(index: number): LevelDef {
@@ -145,17 +149,23 @@ function objectBody(obj: LevelObject, id: string, kind: EntityKind): BodyInit {
 
 /** Structural validation, separate from building bodies: a level file is data, and
  * a bad one must fail with a field name rather than a physics oddity. */
-export function validateLevel(def: LevelDef): void {
+export interface LoadLevelOptions {
+  /** Allow a targetless stage for the editor's live preview and close/play path. */
+  allowNoTargets?: boolean;
+}
+
+export function validateLevel(def: LevelDef, options: LoadLevelOptions = {}): void {
   if (!def.name) throw new LevelError('name', 'required');
   const width = requireNumber('bounds.width', def.bounds?.width);
   const height = requireNumber('bounds.height', def.bounds?.height);
-  if (width > WORLD.width || height > WORLD.height) {
-    throw new LevelError('bounds', `${width}x${height} exceeds the world ${WORLD.width}x${WORLD.height}`);
+  if (width > WORLD_MAX.width || height > WORLD_MAX.height) {
+    throw new LevelError('bounds', `${width}x${height} exceeds the authoring limit ${WORLD_MAX.width}x${WORLD_MAX.height}`);
   }
   if (def.cannon.ammo.length === 0) throw new LevelError('cannon.ammo', 'must not be empty');
   requireNumber('cannon.maxPull', def.cannon.maxPull);
   requireNumber('cannon.powerScale', def.cannon.powerScale);
-  if ((def.targets ?? []).length === 0) throw new LevelError('targets', 'a level must have at least one target');
+  const targetCount = (def.targets ?? []).length + (def.objects ?? []).filter((obj) => obj.target === true).length;
+  if (targetCount === 0 && !options.allowNoTargets) throw new LevelError('targets', 'a level must have at least one target');
   def.scenery?.forEach((item, i) => {
     if (!item.kind) throw new LevelError(`scenery[${i}].kind`, `required (${SCENERY_KINDS.join(', ')})`);
     if (!(SCENERY_KINDS as readonly string[]).includes(item.kind)) {
@@ -172,21 +182,24 @@ export function validateLevel(def: LevelDef): void {
   });
 }
 
-export function loadLevel(def: LevelDef): LoadedLevel {
-  validateLevel(def);
+export function loadLevel(def: LevelDef, options: LoadLevelOptions = {}): LoadedLevel {
+  validateLevel(def, options);
   const width = def.bounds.width;
   const height = def.bounds.height;
 
   const bodies: BodyInit[] = [];
   def.statics.forEach((s, i) => {
+    const ground = s.type === 'ground';
     bodies.push({
       id: `static-${i}`,
-      kind: s.type === 'wall' ? 'wall' : 'ground',
+      kind: ground ? 'ground' : 'wall',
       shape: 'box',
       material: 'ground',
       x: requireNumber(`statics[${i}].x`, s.x),
       y: requireNumber(`statics[${i}].y`, s.y),
-      halfWidth: requireNumber(`statics[${i}].w`, s.w) / 2,
+      // Ground is a shelf, not a visible platform edge: widen it well past the camera frame so
+      // normal play never reveals an end and a knocked body cannot fall off the side.
+      halfWidth: (ground ? Math.max(requireNumber(`statics[${i}].w`, s.w), GROUND_WIDTH) : requireNumber(`statics[${i}].w`, s.w)) / 2,
       halfHeight: requireNumber(`statics[${i}].h`, s.h) / 2,
       isStatic: true,
     });
@@ -210,7 +223,7 @@ export function loadLevel(def: LevelDef): LoadedLevel {
       bodies.push(objectBody(obj, `block-${++blockIndex}`, 'block'));
     }
   }
-  if (targetIds.length === 0) throw new LevelError('targets', 'a level must have at least one target');
+  if (targetIds.length === 0 && !options.allowNoTargets) throw new LevelError('targets', 'a level must have at least one target');
 
   for (const b of bodies) {
     if (b.x < 0 || b.x > width || b.y < 0 || b.y > height) {

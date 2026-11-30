@@ -1,7 +1,8 @@
 # Level format v0
 
 Authored as JSON in `src/levels/`, imported and compiled into the bundle at build
-time (D6). Coordinates are world units; the stage is 1600x900 with +y downward.
+time (D6). Coordinates are world units; shipped stages are 2200x900 with +y downward. Editor stages
+may declare up to 12000x3000 (`WORLD_MAX`), while the normal camera frame remains 2200x900.
 
 ```jsonc
 {
@@ -143,7 +144,8 @@ to clear is under-designed — add a failure mode instead (rule 4).
 
 ## Stage layout at 2200 wide
 
-World bounds are 2200 x 900 (`docs/tuning.md`). A stage reads as three zones: launcher and
+Shipped-stage bounds are 2200 x 900 (`docs/tuning.md`); editor stages may declare up to 12000 x 3000.
+The ground shelf itself is 36000 units wide, so normal play never reveals an end. A stage reads as three zones: launcher and
 first shelter around x 600-760, the middle puzzle at 1100-1450, and the far zone at 1600-1950.
 Barrier walls belong in front of a shelter, not behind it — a flat shot lands short of the wall
 and dies there, so the wall is only worth building when the intended solution is an arc that

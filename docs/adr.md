@@ -777,3 +777,32 @@ headless tests, 39 browser tests (new test 39 asserts outline follows selection,
 crosshair follows hover, camera keeps zoom/pan through a move drag, menu → resume leaves the stage
 held, and one material press sets the group), 144 determinism combos with 0 mismatches. See
 `docs/pushes/M29-editor-highlight-crosshair-camera-and-menu.md`.
+
+## D50 (M30) — the editor clears the world it previews; the stage foundation outlives the pieces
+
+Five reports exposed one incomplete editor contract. Clear changed the piece list but not the
+running world; Close and Play settled the old loaded stage instead of the final draft; the ground
+ended exactly at the camera frame; authoring dimensions stopped at 2200 x 900; duplicate copied on
+press but could not be dragged; and every new bird looked identical.
+
+- **The preview follows the draft, even while incomplete.** `loadLevel` has an explicit
+  `allowNoTargets` option for editor previews and Close and Play. Shipped-level validation still
+  requires a target. Clear therefore removes the old bodies immediately instead of leaving the
+  previous stage visible behind an empty editor.
+- **Close and Play loads the final draft.** The editor hands its final `LevelDef` to the close
+  callback, and the game loads that exact definition. It no longer settles whichever level happened
+  to be loaded before the editor opened.
+- **Ground and plinth are foundations.** The draft can be genuinely empty; expansion adds an
+  implicit ground shelf and launcher plinth when needed. Ground statics are widened to 36000 units
+  by the loader, so a 2200-unit camera frame never reveals an end and a knocked body keeps meeting
+  the floor.
+- **Authoring is larger than the gameplay frame.** `WORLD_MAX` is 12000 x 3000 while the shipped
+  gameplay frame remains 2200 x 900. Width, height, radius, span, and repeated-piece limits expand
+  accordingly; the loader remains the final geometry check.
+- **Duplicate is one gesture.** Mouse-down creates the copies and starts their drag state; held
+  pointer movement translates the group; mouse-up commits it.
+- **A new bird is varied.** Editor placement chooses one of `runner`, `worker`, or `broody` and
+  either facing direction at random, then freezes that choice in the draft.
+
+Consequence: editor state and the visible/simulated world agree at every point in the workflow,
+including incomplete drafts. See `docs/pushes/M30-editor-stage-foundations.md`.

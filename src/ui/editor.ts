@@ -1,5 +1,6 @@
 import type { LevelDef } from '../levels/index.ts';
 import {
+  BIRD_VARIANTS,
   MATERIAL_CHOICES,
   PIECE_FIELDS,
   PIECE_KINDS,
@@ -118,8 +119,8 @@ export const TOOL_TINTS: Record<EditorTool, string> = {
 export interface EditorDeps {
   /** Reload the edited level into the running game. Always a full `loadLevel`, never a patch. */
   onPreview(def: LevelDef): void;
-  /** Close the panel and hand the pointer back to aiming. */
-  onClose(): void;
+  /** Close the panel, load this exact final draft, and hand the pointer back to aiming. */
+  onClose(def: LevelDef): void;
   /** Run the settle window, and report where gravity left each body (D46). */
   onSettle(): SettledBody[];
   /** Persist the draft so a design survives a reload. */
@@ -347,7 +348,10 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   function preview(): void {
     const report = validateDraft(draft);
     exportBox.value = report.errors.length === 0 ? draftToJson(draft) : '';
-    if (report.errors.length === 0) deps.onPreview(draftToLevelDef(draft));
+    // A draft without a bird is not a finished stage, but it must still replace the old preview:
+    // otherwise Clear leaves the previous stage visible underneath the editor.
+    const onlyMissingTarget = report.errors.every((error) => error.includes('at least one bird'));
+    if (report.errors.length === 0 || onlyMissingTarget) deps.onPreview(draftToLevelDef(draft));
     deps.onMessage(
       report.errors.length > 0
         ? `edit: ${report.errors[0]}`
@@ -796,7 +800,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
    * anchor, so a group of pieces is stamped as a group; the copies become the selection, which is
    * what makes the next press (move, resize, delete) act on them.
    */
-  function duplicateSelection(point?: { x: number; y: number }): void {
+  function duplicateSelection(point?: { x: number; y: number }, startDrag = false): void {
     const pieces = selection();
     if (pieces.length === 0) {
       deps.onMessage('edit: nothing selected to copy — press a piece with the select tool (Esc)');
@@ -809,10 +813,18 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     const result = duplicatePieces(draft, selectedIds, clampToDraft(draft, at), (index) => `p${seq}-${index}`);
     if (result.ids.length === 0) return;
     selectedIds = result.ids;
-    draggingIds = [];
-    dragOrigin = null;
-    dragSnapshot = null;
     commit(result.draft);
+    if (startDrag) {
+      // Duplicate is a press-and-drag gesture: the copies exist on mouse-down, then follow the
+      // held pointer as one group until mouse-up.
+      draggingIds = [...result.ids];
+      dragOrigin = clampToDraft(draft, at);
+      dragSnapshot = clone(draft);
+    } else {
+      draggingIds = [];
+      dragOrigin = null;
+      dragSnapshot = null;
+    }
     deps.onMessage(`edit: copied ${result.ids.length} piece(s) to ${Math.round(at.x)}·${Math.round(at.y)} — the copies are the selection`);
   }
 
@@ -870,8 +882,15 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     const row = document.createElement('div');
     row.className = 'editor-row';
     row.appendChild(button('undo', 'editor-action', undo, 'revert the last change (key u); a whole drag is one step'));
-    row.appendChild(button('clear', 'editor-action', () => commit(emptyDraft(draft.name)), 'throw the stage away and start from an empty draft with ground and plinth'));
-    row.appendChild(button('close and play', 'editor-action', () => { closePanel(); deps.onClose(); }, 'close the editor and play the stage you built (Enter). Escape no longer closes the editor — it switches to the select tool.'));
+    row.appendChild(button('clear', 'editor-action', () => {
+      // Clear is genuinely empty in the piece list. Ground and plinth are stage foundations and
+      // are added when the draft is expanded, so the old authored objects cannot survive.
+      const cleared = emptyDraft(draft.name);
+      cleared.pieces = [];
+      selectedIds = [];
+      commit(cleared);
+    }, 'throw the authored stage away; the stage foundations remain implicit'));
+    row.appendChild(button('close and play', 'editor-action', () => { closePanel(); deps.onClose(draftToLevelDef(draft)); }, 'close the editor and play the stage you built (Enter). Escape no longer closes the editor — it switches to the select tool.'));
     row.appendChild(button('export', 'editor-action', () => { exportBox.value = draftToJson(draft); }, 'write the stage as level JSON below; paste it into src/levels/'));
     row.appendChild(button('save', 'editor-action', () => deps.onSave(clone(draft)), 'store the draft in this browser so it survives a reload'));
     row.appendChild(button('load saved', 'editor-action', () => {
@@ -962,7 +981,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     close(): void {
       closePanel();
-      deps.onClose();
+      deps.onClose(draftToLevelDef(draft));
     },
     isOpen(): boolean {
       return open;
@@ -1002,7 +1021,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
 
       // Copy mode stamps the selection at the pointer and selects the copies (M28).
       if (tool === 'duplicate') {
-        duplicateSelection(point);
+        duplicateSelection(point, true);
         return;
       }
 
@@ -1078,6 +1097,13 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       seq += 1;
       const clamped = clampToDraft(draft, point);
       const piece = defaultPiece(armed, clamped.x, `p${seq}`, clamped.y);
+      if (armed === 'bird') {
+        // A fresh target gets a random supported silhouette and facing, so a row of birds does
+        // not look mechanically identical. The choice is fixed in the draft once placed.
+        const variant = BIRD_VARIANTS[Math.floor(Math.random() * BIRD_VARIANTS.length)]!;
+        const facing = Math.random() < 0.5 ? 'left' : 'right';
+        Object.assign(piece, { variant, facing });
+      }
       selectedIds = [piece.id];
       draggingIds = [piece.id];
       dragOrigin = clamped;
@@ -1141,7 +1167,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       }
       if (key === 'u') { undo(); return true; }
       if (key === 'd' || key === 'Delete') { deleteSelected(); return true; }
-      if (key === 'Enter') { closePanel(); deps.onClose(); return true; }
+      if (key === 'Enter') { closePanel(); deps.onClose(draftToLevelDef(draft)); return true; }
       if (key === 'q') { setTool('place'); deps.onMessage('edit: tool place — a press puts the armed piece down'); return true; }
       if (key === 'v') { setTool('move'); deps.onMessage('edit: tool move — press a piece to grab it'); return true; }
       if (key === 'g') { setTool('resize'); deps.onMessage('edit: tool resize — press near an edge and drag'); return true; }

@@ -14,6 +14,12 @@ export type BlockMaterial = 'glass' | 'wood' | 'stone' | 'metal';
  */
 export const GROUND_TOP = 840;
 
+/**
+ * Width of the invisible ground shelf. It is much wider than the camera's stage view, so the
+ * normal play frame never shows an end and a body knocked sideways keeps meeting ground.
+ */
+export const GROUND_WIDTH = 36000;
+
 /** A block standing on `base` (default: the ground). */
 export function standing(x: number, material: BlockMaterial, w: number, h: number, base = GROUND_TOP): LevelObject {
   return { type: 'block', material, x, y: base - h / 2, w, h };

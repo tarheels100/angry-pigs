@@ -103,6 +103,7 @@ interface EditorFixture {
   previews: LevelDef[];
   messages: string[];
   closes: () => number;
+  closedDefs: LevelDef[];
   settles: () => number;
   tools: EditorTool[];
   /** Canvas repaints the editor asked for (M29): the loop is stopped while editing, so the marks
@@ -119,13 +120,14 @@ function makeEditor(): EditorFixture {
   const previews: LevelDef[] = [];
   const settleBodies: SettledBody[] = [];
   let closed = 0;
+  const closedDefs: LevelDef[] = [];
   let settled = 0;
   let repaints = 0;
   const messages: string[] = [];
   const tools: EditorTool[] = [];
   const deps: EditorDeps = {
     onPreview: (def) => previews.push(def),
-    onClose: () => { closed += 1; },
+    onClose: (def) => { closed += 1; closedDefs.push(def); },
     onSettle: () => { settled += 1; return settleBodies; },
     onSave: () => {},
     onLoad: () => emptyDraft('from-store'),
@@ -136,7 +138,7 @@ function makeEditor(): EditorFixture {
   };
   const mount = fakeNode('div');
   const editor = createEditor(deps, mount as unknown as HTMLElement);
-  return { editor, mount, previews, messages, closes: () => closed, settles: () => settled, tools, repaints: () => repaints, settleBodies };
+  return { editor, mount, previews, messages, closes: () => closed, closedDefs, settles: () => settled, tools, repaints: () => repaints, settleBodies };
 }
 
 /** The last message the editor sent to the HUD. */
@@ -198,9 +200,9 @@ describe('level editor UI (M23)', () => {
     editor.setTool('select');
     editor.pointerDown({ x: 300, y: 140 });
     const widthRow = fieldRow(mount, 'width')!;
-    // The ceiling is the stage's own width allowance (M29), and the stepper reaches it.
-    for (let i = 0; i < 120; i++) widthRow.children[2]!.click();
-    assert.equal((editor.selection()[0] as BlockPiece).w, 1200, 'a block can be stepped to the field max');
+    // The greatly expanded field ceiling is reachable with the stepper (M30).
+    for (let i = 0; i < 600; i++) widthRow.children[2]!.click();
+    assert.equal((editor.selection()[0] as BlockPiece).w, 6000, 'a block can be stepped to the field max');
   });
 
   test('a press in place mode puts the armed piece down and previews the level', () => {
@@ -565,6 +567,45 @@ describe('level editor UI (M23)', () => {
     assert.equal(editor.draft().pieces.length, 2, 'the three selected blocks are gone, the stage pieces stay');
   });
 
+  test('Clear removes the stage from the preview and from close-and-play (M30)', () => {
+    const { editor, mount, previews, closedDefs } = makeEditor();
+    editor.open();
+    editor.setTool('place');
+    editor.pointerDown({ x: 900, y: 500 });
+    assert.ok(editor.draft().pieces.length > 0);
+    findButton(mount, (text) => text === 'clear')!.click();
+    assert.equal(editor.draft().pieces.length, 0, 'Clear empties the piece list');
+    const preview = previews[previews.length - 1]!;
+    assert.equal(preview.objects.length, 0, 'the preview no longer contains the old objects');
+    assert.equal(preview.targets?.length ?? 0, 0, 'the preview no longer contains the old bird');
+    editor.close();
+    assert.equal(closedDefs.length, 1);
+    assert.equal(closedDefs[0]!.objects.length, 0, 'close and play loads the cleared draft, not the old stage');
+    assert.equal(closedDefs[0]!.targets?.length ?? 0, 0);
+  });
+
+  test('a newly placed bird picks a random supported silhouette and facing (M30)', () => {
+    const { editor } = makeEditor();
+    editor.open();
+    editor.key('9');
+    const random = Math.random;
+    try {
+      Math.random = () => 0;
+      editor.pointerDown({ x: 900, y: 800 });
+      const first = editor.draft().pieces.find((p) => p.kind === 'bird')!;
+      assert.equal(first.kind === 'bird' ? first.variant : '', 'runner');
+      assert.equal(first.kind === 'bird' ? first.facing : '', 'left');
+      editor.pointerUp();
+      Math.random = () => 0.999999;
+      editor.pointerDown({ x: 1100, y: 800 });
+      const second = editor.draft().pieces.find((p) => p.kind === 'bird' && p.id !== first.id)!;
+      assert.equal(second.kind === 'bird' ? second.variant : '', 'broody');
+      assert.equal(second.kind === 'bird' ? second.facing : '', 'right');
+    } finally {
+      Math.random = random;
+    }
+  });
+
   test('the duplicate tool copies the selection and selects the copies (M28)', () => {
     const { editor, messages } = makeEditor();
     editor.open();
@@ -587,10 +628,17 @@ describe('level editor UI (M23)', () => {
     assert.equal(copies[0]!.y, 300);
     assert.match(lastMessage(messages), /copied 2 piece/);
 
+    // The copies are still live on mouse-down: holding and moving repositions the group.
+    editor.pointerMove({ x: 740, y: 340 });
+    editor.pointerUp();
+    const movedCopies = editor.selection();
+    assert.deepEqual(movedCopies.map((p) => p.x), [680, 800]);
+    assert.deepEqual(movedCopies.map((p) => p.y), [340, 340]);
+
     // A resize on one copy grows both by the same amount.
     editor.setTool('resize');
-    editor.pointerDown({ x: 653, y: 300 });
-    editor.pointerMove({ x: 683, y: 300 });
+    editor.pointerDown({ x: 693, y: 340 });
+    editor.pointerMove({ x: 723, y: 340 });
     editor.pointerUp();
     assert.deepEqual(editor.selection().map((p) => (p as BlockPiece).w), [58, 58]);
 
