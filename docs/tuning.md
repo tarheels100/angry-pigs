@@ -328,6 +328,16 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
 
 
+## M31 — editable stage dimensions (docs/adr.md D51)
+
+| measurement | value | source | purpose |
+| --- | --- | --- | --- |
+| minimum editor stage | 2200 × 900 | `STAGE_BOUNDS_MIN` | preserves the normal shipped frame and its composition |
+| maximum editor stage | 12000 × 3000 | `WORLD_MAX` | greatly expanded length and height limits |
+| button step | width 400 / height 300 | editor Draft section | reliable, repeatable dimension changes |
+| stage handles | right / bottom / corner | `stageBoundsHandles()` | direct bounds resizing with the resize tool |
+| height resize movement | all content and launcher move by the same delta | `resizeDraftBounds()` | preserves relative composition while adding vertical space above the fixed (0, 0) top-left corner |
+
 ## M30 — editor stage foundations and expanded authoring limits (docs/adr.md D50)
 
 | measurement | value | source | purpose |

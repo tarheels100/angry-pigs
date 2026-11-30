@@ -287,16 +287,46 @@ export function movePiece(piece: Piece, point: { x: number; y: number }): Piece 
   return next;
 }
 
+export const STAGE_BOUNDS_MIN = { width: 2200, height: 900 };
+
 export function emptyDraft(name = 'custom-stage'): Draft {
   return {
     name,
-    bounds: { width: 2200, height: 900 },
+    bounds: { ...STAGE_BOUNDS_MIN },
     // The launcher sits on a plinth at y 700 in every shipped stage (level rule 10).
     cannon: { x: 120, y: 700, maxPull: 90, powerScale: 0.3, ammo: ['basic', 'basic', 'basic'] },
     pieces: [
       { id: 'ground', kind: 'static', x: 1100, w: GROUND_WIDTH, h: 40, y: 860, type: 'ground' },
       { id: 'plinth', kind: 'prop', x: 120, prop: 'plinth', w: 150, h: 84, y: 798 },
     ],
+  };
+}
+
+/**
+ * Resize a draft's stage bounds while preserving the authored composition.
+ *
+ * The stage's top-left corner stays at world (0, 0). Expanding height therefore moves the
+ * ground, launcher, and every piece down by the same amount, keeping the floor's 60-unit bottom
+ * margin and all relative positions intact. Expanding width leaves content in place and recentres
+ * the ground shelf under the wider stage.
+ */
+export function resizeDraftBounds(draft: Draft, width: number, height: number): Draft {
+  const nextWidth = Math.round(Math.min(WORLD_MAX.width, Math.max(STAGE_BOUNDS_MIN.width, width)));
+  const nextHeight = Math.round(Math.min(WORLD_MAX.height, Math.max(STAGE_BOUNDS_MIN.height, height)));
+  const dy = nextHeight - draft.bounds.height;
+  const pieces = draft.pieces.map((piece) => {
+    const anchor = pieceAnchor(piece);
+    const moved = movePiece(piece, { x: anchor.x, y: anchor.y + dy });
+    if (piece.kind === 'static' && piece.type === 'ground') {
+      return { ...moved, x: nextWidth / 2, w: GROUND_WIDTH } as Piece;
+    }
+    return moved;
+  });
+  return {
+    ...draft,
+    bounds: { width: nextWidth, height: nextHeight },
+    cannon: { ...draft.cannon, y: draft.cannon.y + dy },
+    pieces,
   };
 }
 
@@ -412,7 +442,7 @@ export function draftToLevelDef(draft: Draft): LevelDef {
   // Ground and the launcher's plinth are stage foundations, not authored pieces. Keeping them
   // implicit means Clear can empty the piece list while the stage still has a floor to build on.
   if (!statics.some((s) => s.type === 'ground')) {
-    statics.push({ type: 'ground', x: draft.bounds.width / 2, y: GROUND_TOP + 20, w: GROUND_WIDTH, h: 40 });
+    statics.push({ type: 'ground', x: draft.bounds.width / 2, y: draft.bounds.height - 40, w: GROUND_WIDTH, h: 40 });
   }
   if (!scenery.some((s) => s.kind === 'plinth')) {
     scenery.push({ kind: 'plinth', x: draft.cannon.x, y: draft.cannon.y + 98, w: 150, h: 84 });

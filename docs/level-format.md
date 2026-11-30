@@ -2,7 +2,8 @@
 
 Authored as JSON in `src/levels/`, imported and compiled into the bundle at build
 time (D6). Coordinates are world units; shipped stages are 2200x900 with +y downward. Editor stages
-may declare up to 12000x3000 (`WORLD_MAX`), while the normal camera frame remains 2200x900.
+may declare up to 12000x3000 (`WORLD_MAX`), while the normal camera frame remains 2200x900. The
+editor exposes these bounds as stage-dimension controls and draws the bounding box on the canvas.
 
 ```jsonc
 {

@@ -26,7 +26,10 @@ const CROSS_PX = 11;
 const LABEL_PX = 11;
 
 export function createEditorOverlay(camera: Pick<CameraApi, 'zoom'>): EditorOverlay {
-  let state: EditorOverlayState = { tool: 'select', selected: [], handles: [], pointer: null, grabbing: null };
+  let state: EditorOverlayState = {
+    tool: 'select', selected: [], handles: [], bounds: { width: 2200, height: 900 }, boundsHandles: [],
+    pointer: null, grabbing: null, grabbingBounds: null,
+  };
 
   return {
     set(next: EditorOverlayState): void {
@@ -36,6 +39,21 @@ export function createEditorOverlay(camera: Pick<CameraApi, 'zoom'>): EditorOver
       const zoom = camera.zoom() || 1;
       const px = (n: number): number => n / zoom;
       const tint = TOOL_TINTS[state.tool];
+
+      // The stage rectangle makes the authoring bounds explicit. In resize mode its handles are
+      // the outer controls that grow or shrink the stage itself.
+      ctx.save();
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = px(1);
+      ctx.setLineDash?.([px(6), px(4)]);
+      ctx.strokeRect(0, 0, state.bounds.width, state.bounds.height);
+      ctx.setLineDash?.([]);
+      for (const handle of state.boundsHandles) {
+        const size = px(HANDLE_PX);
+        ctx.fillStyle = state.grabbingBounds === handle.edge ? '#ffe6b8' : tint;
+        ctx.fillRect(handle.x - size / 2, handle.y - size / 2, size, size);
+      }
+      ctx.restore();
 
       // Every selected piece gets its own outline, so a multi-selection reads as a group (M28).
       for (const item of state.selected) {

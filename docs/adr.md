@@ -806,3 +806,24 @@ press but could not be dragged; and every new bird looked identical.
 
 Consequence: editor state and the visible/simulated world agree at every point in the workflow,
 including incomplete drafts. See `docs/pushes/M30-editor-stage-foundations.md`.
+
+## D51 (M31) — stage bounds are an editable, visible part of the draft
+
+M30 expanded the supported stage dimensions but left `Draft.bounds` without an editor mutation
+path. M31 makes the bounds explicit and editable instead of leaving authors to edit exported JSON.
+
+- **The Draft section shows and changes dimensions.** The current size and 12000 × 3000 maximum are
+  visible; width and height buttons make 400/300-unit jumps.
+- **The canvas shows the stage rectangle.** A dashed bounding box states exactly what the level
+  bounds contain. Resize mode adds right, bottom, and bottom-right handles, so bounds are adjusted
+  directly on the stage.
+- **Resizing preserves the composition.** The rectangle's top-left stays at world (0, 0). Increasing
+  height moves the ground, launcher, and every authored piece down by the same amount, keeping the
+  floor's bottom margin and every relative position while adding usable space above the layout.
+  Increasing width leaves content in place and recentres the ground shelf.
+- **Bounds changes reframe explicitly.** Ordinary previews preserve the author's camera framing
+  (D49), but a stage-dimension change is an explicit framing operation and updates the editing
+  camera to the new rectangle.
+
+Consequence: stage length and height are first-class editor controls, with both precise buttons
+and direct manipulation. See `docs/pushes/M31-editor-stage-dimension-controls.md`.

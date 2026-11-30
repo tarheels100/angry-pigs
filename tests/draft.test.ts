@@ -22,6 +22,7 @@ import {
   pieceLocalPoint,
   pieceSummary,
   resizeByDelta,
+  resizeDraftBounds,
   resizeFieldFor,
   resizeHandles,
   resizePiece,
@@ -34,6 +35,7 @@ import {
   type Piece,
   type SettledBody,
   type StackPiece,
+  type StaticPiece,
   type TowerPiece,
 } from '../src/levels/draft.ts';
 import { GROUND_TOP } from '../src/levels/pieces.ts';
@@ -351,6 +353,22 @@ describe('group gestures for the editor (M28)', () => {
     assert.equal(resizeByDelta(b!, '', 30), b, 'a piece with no field on that axis is left alone');
     assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'right')!, 10000) as BlockPiece).w, 6000, "the ceiling is the piece's own greatly expanded field (M30)");
     assert.equal((resizeByDelta(b!, resizeFieldFor(b!, 'top')!, -5000) as BlockPiece).h, 4, 'and so is the floor');
+  });
+
+  test('resizing stage bounds preserves the composition and moves the ground with it', () => {
+    const draft = withPieces([
+      { id: 'ground', kind: 'static', x: 1100, w: 36000, h: 40, y: 860, type: 'ground' } as Piece,
+      { ...defaultPiece('bird', 900, 'bird'), y: 840 } as Piece,
+      { ...defaultPiece('block', 700, 'block'), y: 700 } as Piece,
+    ]);
+    const grown = resizeDraftBounds(draft, 3000, 1200);
+    assert.deepEqual(grown.bounds, { width: 3000, height: 1200 });
+    assert.equal(grown.cannon.y, draft.cannon.y + 300, 'the launcher moved with the ground');
+    assert.equal(pieceAnchor(grown.pieces.find((p) => p.id === 'bird')!).y, 1140, 'the bird kept its height above the ground');
+    assert.equal(pieceAnchor(grown.pieces.find((p) => p.id === 'block')!).y, 1000, 'the block moved down with the stage');
+    const ground = grown.pieces.find((p) => p.kind === 'static' && p.type === 'ground') as StaticPiece;
+    assert.equal(ground.y, 1160, 'the ground surface moved to the new stage bottom');
+    assert.equal(ground.x, 1500, 'the ground was recentered under the wider stage');
   });
 
   test('translatePieces moves a group by one delta and leaves the rest alone', () => {

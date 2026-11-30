@@ -25,7 +25,7 @@ a guess about what you meant.
 | select | `Escape` | presses toggle pieces in and out of the selection (Shift adds); a press on empty stage clears it. Nothing is placed |
 | place | `q` | puts the armed piece down at the pressed point (an existing piece is not grabbed) |
 | move | `v` | grabs the piece under the pointer; holding and moving drags it — **every selected piece moves by the same offset** — release commits one undo step |
-| resize | `g` | a press **on an edge square** of a piece drags that edge; the same amount is added to every other selected piece; a press in the middle only selects |
+| resize | `g` | a press **on an edge square** of a piece drags that edge; the same amount is added to every other selected piece; a press in the middle only selects. The stage rectangle also has right, bottom, and corner handles that resize the level bounds |
 | delete | `x` | removes the piece under the pointer, or the whole selection if there is one |
 | duplicate | `c` | mouse-down copies the selection onto the pressed point, keeping the offsets between pieces; hold and move to reposition the copies; mouse-up commits them |
 
@@ -149,6 +149,22 @@ its own axes rather than the screen's:
 | ball, bird | radius — the drag distance from the anchor |
 | stack, shelter, tower, beam, bridge, barrier wall | the shape grows by **how far the edge moved**, about its centre; the base line does not move |
 
+### Stage dimensions
+
+The Draft section shows the current stage size and the supported maximum (**12000 × 3000**). Four
+buttons make reliable jumps: **width −/+** changes length by 400 units and **height −/+** changes
+height by 300 units.
+
+The stage rectangle is also drawn on the canvas. In resize mode (`g`) it has three handles: the
+right edge changes width, the bottom edge changes height, and the bottom-right corner changes both.
+The minimum is the normal 2200 × 900 frame. Increasing height moves the ground, launcher, and all
+existing content downward together, preserving their composition; increasing width leaves content
+in place and recentres the ground shelf under the wider stage. Each change is one undo step.
+
+The rectangle's **top-left corner is fixed at world (0, 0)**. Height therefore adds usable space
+above the existing composition as the floor moves down; the launcher and pieces move with it so
+the authored layout remains intact. Width adds space on the right.
+
 ### Size limits
 
 The limits are wide enough to build a real stage out of single pieces, and every field stays positive
@@ -183,9 +199,11 @@ full-width deck practical, since typing a value into a field is slow.
 The panel cannot mark anything on the stage, so M27 adds a thin overlay layer
 (`src/ui/editorOverlay.ts`) drawn after the world and before the HUD:
 
+- a dashed **stage bounding box**, showing the exact area included by the level bounds;
 - an **outline** around every selected piece, in the active tool's tint, sized to the piece as drawn;
 - **handle squares** on each edge of the selected pieces in resize mode — the press that grabs is the
   square you can see;
+- **stage resize handles** on the right, bottom, and bottom-right of the bounding box in resize mode;
 - a **pointer dot** in the tool's tint, so the cursor is visible on the dark stage.
 
 The cursor itself stays a plain arrow for every tool: exotic CSS cursors (`copy`, `nesw-resize`) were

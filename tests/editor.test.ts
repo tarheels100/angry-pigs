@@ -567,6 +567,29 @@ describe('level editor UI (M23)', () => {
     assert.equal(editor.draft().pieces.length, 2, 'the three selected blocks are gone, the stage pieces stay');
   });
 
+  test('stage dimensions can be changed with buttons and the resize-tool bounds handles (M31)', () => {
+    const { editor, mount, previews } = makeEditor();
+    editor.open();
+    findButton(mount, (text) => text === 'width +')!.click();
+    assert.equal(editor.draft().bounds.width, 2600);
+    findButton(mount, (text) => text === 'height +')!.click();
+    assert.equal(editor.draft().bounds.height, 1200);
+    assert.equal(editor.draft().cannon.y, 1000, 'the launcher moved with the enlarged stage');
+    const preview = previews[previews.length - 1]!;
+    assert.deepEqual(preview.bounds, { width: 2600, height: 1200 });
+
+    editor.setTool('resize');
+    const bounds = editor.overlay().bounds;
+    assert.deepEqual(bounds, { width: 2600, height: 1200 });
+    assert.equal(editor.overlay().boundsHandles.length, 3, 'the stage has right, bottom, and corner handles');
+    const corner = editor.overlay().boundsHandles.find((h) => h.edge === 'corner')!;
+    editor.pointerDown({ x: corner.x, y: corner.y });
+    editor.pointerMove({ x: 3200, y: 1500 });
+    editor.pointerUp();
+    assert.deepEqual(editor.draft().bounds, { width: 3216, height: 1516 });
+    assert.deepEqual(previews[previews.length - 1]!.bounds, { width: 3216, height: 1516 });
+  });
+
   test('Clear removes the stage from the preview and from close-and-play (M30)', () => {
     const { editor, mount, previews, closedDefs } = makeEditor();
     editor.open();

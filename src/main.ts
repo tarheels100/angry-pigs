@@ -18,7 +18,7 @@ import { createDebris } from './fx/debris.ts';
 import { createSfx } from './audio/sfx.ts';
 import { createMusicEngine, type MusicEngine } from './audio/tronEngine.ts';
 import { createSaveStore, memoryStore, type KeyValueStore } from './game/save.ts';
-import { WORLD, LEVELS, levelAt, loadLevel, type LevelDef } from './levels/index.ts';
+import { WORLD, WORLD_MAX, LEVELS, levelAt, loadLevel, type LevelDef } from './levels/index.ts';
 import { draftFromJson, draftToJson, pieceAnchor, type Draft, type Piece } from './levels/draft.ts';
 import { createEditor, TOOL_CURSORS, type EditorTool } from './ui/editor.ts';
 import { createEditorOverlay } from './ui/editorOverlay.ts';
@@ -50,8 +50,8 @@ if (!canvas || !hudEl || !appEl) {
   let theme: Theme = getTheme(listThemes().includes(options.themeId) ? options.themeId : 'tron');
 
   const bus = createEventBus();
-  // The simulation world is fixed (D13); level bounds only change framing.
-  const adapter = createPhysicsAdapter({ width: WORLD.width, height: WORLD.height, gravityY: 1, frictionAir: 0.001 });
+  // The simulation can host editor stages up to WORLD_MAX; each level's own bounds still frame it.
+  const adapter = createPhysicsAdapter({ width: WORLD_MAX.width, height: WORLD_MAX.height, gravityY: 1, frictionAir: 0.001 });
   const renderer = createRenderer(canvas, theme);
   const hud = createHud(hudEl);
   let camera: CameraApi = createCamera(renderer.viewport(), WORLD);
@@ -420,6 +420,12 @@ if (!canvas || !hudEl || !appEl) {
         canvas.style.cursor = TOOL_CURSORS[tool];
         // The loop is stopped while editing, so a tool change repaints: handles appear the moment
         // resize mode is picked (M27).
+        repaint?.();
+      },
+      // A stage-bounds change is an explicit framing change, unlike an ordinary preview. Reframe
+      // the editing camera so the new rectangle and its handles remain visible.
+      onBoundsChanged: (bounds) => {
+        camera.setWorld(bounds);
         repaint?.();
       },
       // Handle grab distance is measured in screen pixels, so it needs the live zoom.

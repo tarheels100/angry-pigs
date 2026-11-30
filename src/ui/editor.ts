@@ -1,4 +1,5 @@
 import type { LevelDef } from '../levels/index.ts';
+import { WORLD_MAX } from '../levels/index.ts';
 import {
   BIRD_VARIANTS,
   MATERIAL_CHOICES,
@@ -24,9 +25,11 @@ import {
   resizeFieldFor,
   resizeHandles,
   resizePiece,
+  resizeDraftBounds,
   settleDraft,
   translatePieces,
   validateDraft,
+  STAGE_BOUNDS_MIN,
   withParam,
   type Draft,
   type FieldSpec,
@@ -63,6 +66,9 @@ import {
 /** What a canvas press does. `select` is the default mode and acts on the whole selection (M28). */
 export type EditorTool = 'select' | 'place' | 'move' | 'resize' | 'duplicate' | 'delete';
 
+/** Which side/corner of the stage rectangle an interactive resize handle moves. */
+export type StageResizeEdge = 'right' | 'bottom' | 'corner';
+
 /** Modifier keys the panel cares about; `shift` means a coarse step, `ctrl` means the undo chord. */
 export interface KeyMods {
   shift?: boolean;
@@ -74,12 +80,18 @@ export interface EditorOverlayState {
   tool: EditorTool;
   /** Every selected piece, in its own frame plus its turn, so outlines match what is drawn (M28). */
   selected: Array<{ piece: Piece; local: ReturnType<typeof pieceLocalFootprint>; angle: number }>;
-  /** Edge handle positions in world space; only present in resize mode. */
+  /** Piece edge handle positions in world space; only present in resize mode. */
   handles: Array<{ x: number; y: number; edge: ResizeEdge }>;
+  /** The stage rectangle, always visible while editing. */
+  bounds: { width: number; height: number };
+  /** Stage resize handles in world space; only present in resize mode. */
+  boundsHandles: Array<{ x: number; y: number; edge: StageResizeEdge }>;
   /** Where the pointer last was, so the dot follows it instead of the pointer shape. */
   pointer: { x: number; y: number } | null;
-  /** The edge currently being dragged, so its handle lights up. */
+  /** The piece edge currently being dragged, so its handle lights up. */
   grabbing: ResizeEdge | null;
+  /** The stage edge/corner currently being dragged. */
+  grabbingBounds: StageResizeEdge | null;
 }
 
 /** The tools, in the order the panel shows them, with the key that selects each. */
@@ -133,6 +145,8 @@ export interface EditorDeps {
   onMessage(text: string): void;
   /** The tool changed; presentation may reflect it (the canvas cursor). */
   onTool?(tool: EditorTool): void;
+  /** The stage bounds changed; re-frame the editing camera to the new rectangle. */
+  onBoundsChanged?(bounds: { width: number; height: number }): void;
   /** Current camera zoom, so handle hit-testing is measured in *screen* pixels (M27). */
   viewZoom?(): number;
   /**
@@ -234,6 +248,10 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   let dragSnapshot: Draft | null = null;
   /** An edge grabbed in resize mode; one undo entry per gesture, like a drag. */
   let resizing: { id: string; edge: ResizeEdge } | null = null;
+  /** A stage-bounds handle grabbed in resize mode. */
+  let resizingBounds: StageResizeEdge | null = null;
+  /** The pointer-down point and bounds snapshot for a stage resize gesture. */
+  let boundsResizeOrigin: { x: number; y: number } | null = null;
   /** Where the pointer last was, for the overlay's pointer dot and the copy button. */
   let pointer: { x: number; y: number } | null = null;
   /** Select is the default: a press chooses pieces instead of doing something to them (M28). */
@@ -365,9 +383,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   function commit(next: Draft): void {
     history.push(clone(draft));
     if (history.length > UNDO_DEPTH) history.shift();
+    const boundsChanged = next.bounds.width !== draft.bounds.width || next.bounds.height !== draft.bounds.height;
     draft = next;
     preview();
     render();
+    if (boundsChanged) deps.onBoundsChanged?.(next.bounds);
   }
 
   /** Push the state a gesture starts from, so one drag or one edge pull is one undo step. */
@@ -524,6 +544,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     dragOrigin = null;
     dragSnapshot = null;
     resizing = null;
+    resizingBounds = null;
+    boundsResizeOrigin = null;
     history.length = 0;
     commit(clone(draft));
   }
@@ -791,6 +813,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     dragOrigin = null;
     dragSnapshot = null;
     resizing = null;
+    resizingBounds = null;
+    boundsResizeOrigin = null;
     commit({ ...draft, pieces: draft.pieces.filter((p) => !wanted.has(p.id)) });
     deps.onMessage(`edit: deleted ${pieces.length} piece(s)`);
   }
@@ -835,6 +859,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     dragOrigin = null;
     dragSnapshot = null;
     resizing = null;
+    resizingBounds = null;
+    boundsResizeOrigin = null;
     deps.onTool?.(next);
     render();
   }
@@ -846,6 +872,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     dragOrigin = null;
     dragSnapshot = null;
     resizing = null;
+    resizingBounds = null;
+    boundsResizeOrigin = null;
     const bodies = deps.onSettle();
     pushUndo();
     draft = settleDraft(draft, bodies);
@@ -877,8 +905,66 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     launcherSection.body.appendChild(row);
   }
 
+  /** Stage resize handles: right edge, bottom edge, and the shared bottom-right corner.
+   * They sit just inside the border so the whole square remains clickable at the viewport edge. */
+  function stageBoundsHandles(): Array<{ x: number; y: number; edge: StageResizeEdge }> {
+    const inset = 16;
+    return [
+      { x: draft.bounds.width - inset, y: draft.bounds.height / 2, edge: 'right' },
+      { x: draft.bounds.width / 2, y: draft.bounds.height - inset, edge: 'bottom' },
+      { x: draft.bounds.width - inset, y: draft.bounds.height - inset, edge: 'corner' },
+    ];
+  }
+
+  /** The stage handle under a pointer, measured in screen pixels like piece handles. */
+  function stageBoundsHandleAt(point: { x: number; y: number }): StageResizeEdge | null {
+    const reach = HANDLE_PX / (deps.viewZoom?.() ?? 0.5);
+    for (const handle of stageBoundsHandles()) {
+      if (Math.hypot(handle.x - point.x, handle.y - point.y) <= reach) return handle.edge;
+    }
+    return null;
+  }
+
+  /** Move the stage rectangle during an interactive bounds resize. */
+  function resizeBoundsTo(point: { x: number; y: number }): void {
+    const edge = resizingBounds;
+    const base = dragSnapshot;
+    if (!edge || !base) return;
+    const inset = 16;
+    const handleX = edge === 'right' || edge === 'corner' ? base.bounds.width - inset : 0;
+    const handleY = edge === 'bottom' || edge === 'corner' ? base.bounds.height - inset : 0;
+    const width = edge === 'right' || edge === 'corner' ? point.x + (base.bounds.width - handleX) : base.bounds.width;
+    const height = edge === 'bottom' || edge === 'corner' ? point.y + (base.bounds.height - handleY) : base.bounds.height;
+    draft = resizeDraftBounds(base, width, height);
+    previewThrottled();
+    renderPieces();
+    renderSelection();
+  }
+
   function renderDraftActions(): void {
     clear(draftSection.body);
+
+    const sizeLabel = document.createElement('div');
+    sizeLabel.className = 'editor-ammo';
+    sizeLabel.textContent = `stage: ${draft.bounds.width} × ${draft.bounds.height} (max ${WORLD_MAX.width} × ${WORLD_MAX.height})`;
+    draftSection.body.appendChild(sizeLabel);
+    const sizeRow = document.createElement('div');
+    sizeRow.className = 'editor-row';
+    const resizeStage = (width: number, height: number): void => {
+      const next = resizeDraftBounds(draft, width, height);
+      if (next.bounds.width === draft.bounds.width && next.bounds.height === draft.bounds.height) {
+        deps.onMessage('edit: stage is already at that size limit');
+        return;
+      }
+      commit(next);
+      deps.onMessage(`edit: stage resized to ${draft.bounds.width} × ${draft.bounds.height}`);
+    };
+    sizeRow.appendChild(button('width −', 'editor-step', () => resizeStage(draft.bounds.width - 400, draft.bounds.height), 'make the stage 400 units narrower'));
+    sizeRow.appendChild(button('width +', 'editor-step', () => resizeStage(draft.bounds.width + 400, draft.bounds.height), 'make the stage 400 units wider'));
+    sizeRow.appendChild(button('height −', 'editor-step', () => resizeStage(draft.bounds.width, draft.bounds.height - 300), 'make the stage 300 units shorter'));
+    sizeRow.appendChild(button('height +', 'editor-step', () => resizeStage(draft.bounds.width, draft.bounds.height + 300), 'make the stage 300 units taller; the ground and existing content move down together'));
+    draftSection.body.appendChild(sizeRow);
+
     const row = document.createElement('div');
     row.className = 'editor-row';
     row.appendChild(button('undo', 'editor-action', undo, 'revert the last change (key u); a whole drag is one step'));
@@ -886,6 +972,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       // Clear is genuinely empty in the piece list. Ground and plinth are stage foundations and
       // are added when the draft is expanded, so the old authored objects cannot survive.
       const cleared = emptyDraft(draft.name);
+      cleared.bounds = { ...draft.bounds };
+      cleared.cannon = { ...draft.cannon };
       cleared.pieces = [];
       selectedIds = [];
       commit(cleared);
@@ -969,6 +1057,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     dragOrigin = null;
     dragSnapshot = null;
     resizing = null;
+    resizingBounds = null;
+    boundsResizeOrigin = null;
     panel.style.display = 'none';
     popup.style.display = 'none';
   }
@@ -1040,11 +1130,23 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
         draggingIds = [];
         dragOrigin = null;
         dragSnapshot = null;
+        resizingBounds = null;
+        boundsResizeOrigin = null;
         commit({ ...draft, pieces: draft.pieces.filter((p) => p.id !== hit.id) });
         deps.onMessage(`edit: deleted ${PIECE_LABELS[hit.kind]} at ${Math.round(hit.x)}·${Math.round(pieceAnchor(hit).y)}`);
         return;
       }
       if (tool === 'resize') {
+        const boundsEdge = stageBoundsHandleAt(point);
+        if (boundsEdge) {
+          pushUndo();
+          resizingBounds = boundsEdge;
+          boundsResizeOrigin = point;
+          dragSnapshot = clone(draft);
+          render();
+          deps.onMessage(`edit: resizing the stage ${boundsEdge} edge — drag to ${boundsEdge === 'corner' ? 'change width and height' : `change ${boundsEdge}`}`);
+          return;
+        }
         if (!hit) {
           deps.onMessage('edit: nothing under the pointer to resize');
           return;
@@ -1114,7 +1216,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     pointerMove(point: { x: number; y: number }): void {
       pointer = point;
-      if (resizing) resizeTo(point);
+      if (resizingBounds) resizeBoundsTo(point);
+      else if (resizing) resizeTo(point);
       else dragTo(point);
       deps.onRepaint?.();
     },
@@ -1127,6 +1230,17 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     pointerUp(): void {
       // The pointer dot keeps the last position (M27): it marks where the author is working,
       // and a release in empty stage still has a position to show.
+      if (resizingBounds) {
+        const edge = resizingBounds;
+        resizingBounds = null;
+        boundsResizeOrigin = null;
+        dragSnapshot = null;
+        preview();
+        render();
+        deps.onBoundsChanged?.(draft.bounds);
+        deps.onMessage(`edit: stage resized to ${draft.bounds.width} × ${draft.bounds.height} (${edge} edge)`);
+        return;
+      }
       const grab = resizing;
       if (grab) {
         const piece = draft.pieces.find((p) => p.id === grab.id);
@@ -1201,8 +1315,11 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
         // Handles appear in resize mode, on every selected piece, so the drag target is never a
         // guess (M27) and a group resize has one handle per piece (M28).
         handles: tool === 'resize' ? pieces.flatMap((piece) => resizeHandles(piece)) : [],
+        bounds: { ...draft.bounds },
+        boundsHandles: tool === 'resize' ? stageBoundsHandles() : [],
         pointer,
         grabbing: resizing?.edge ?? null,
+        grabbingBounds: resizingBounds,
       };
     },
     selection(): Piece[] {

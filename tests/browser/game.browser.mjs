@@ -989,6 +989,35 @@ await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 200
   });
 });
 
+test('stage dimensions are visible and resize through the bounds handles (M31)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+
+    await page.keyboard.press('g');
+    const before = await page.evaluate(() => window.__editor.overlay().bounds);
+    assert.deepEqual(before, { width: 2200, height: 900 });
+    assert.equal(await page.evaluate(() => window.__editor.overlay().boundsHandles.length), 3, 'the stage has three bounds handles');
+
+    const corner = await page.evaluate(() => window.__editor.overlay().boundsHandles.find((h) => h.edge === 'corner'));
+    const at = await screenOf(page, corner);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    const farther = await screenOf(page, { x: corner.x + 240, y: corner.y + 150 });
+    await page.mouse.move(farther.x, farther.y, { steps: 5 });
+    await page.mouse.up();
+    const after = await page.evaluate(() => window.__editor.overlay().bounds);
+    assert.ok(after.width > before.width, `the stage got wider: ${before.width} -> ${after.width}`);
+    assert.ok(after.height > before.height, `the stage got taller: ${before.height} -> ${after.height}`);
+    assert.deepEqual(
+      await page.evaluate(() => window.__game.level.def.bounds),
+      after,
+      'the live preview loaded the resized stage bounds',
+    );
+  });
+});
+
 test('Clear removes the old stage and close-and-play keeps it cleared (M30)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
