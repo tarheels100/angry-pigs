@@ -21,7 +21,7 @@
 - [x] Add headless and browser regression coverage.
 - [x] Update editor, ADR, and tuning documentation.
 - [x] Run `npm run check`, `npm run test:browser`, and `npm run check:determinism`.
-- [ ] Commit the completed work and push it.
+- [x] Commit the completed work and push it.
 
 ## Gates
 
@@ -46,3 +46,12 @@
 - 2026-11-27 — **Load saved** now previews the saved `LevelDef` immediately, clears active gesture state, and reframes when the saved bounds differ. Browser coverage verifies both the rendered stage and immediate selectability.
 - 2026-11-27 — Browser alignment coverage pans the stage left edge into the canvas and samples the crosshair at five horizontal positions, including outside the stage rectangle.
 - 2026-11-27 — Gates green: `npm run check` (235 headless tests), `npm run test:browser` (43 browser tests), and `npm run check:determinism` (144 combinations, 0 mismatches).
+- 2026-11-27 — Committed as `93fb346` and pushed `main` to `origin/main`.
+
+## Closing outcome
+
+- The editor crosshair uses the raw hover position and remains aligned with the mouse across the canvas, including beyond the stage's left and right edges.
+- **Load saved** immediately previews the saved draft and leaves its objects selectable/editable.
+- Gates: `npm run check` green; `npm run test:browser` green (43/43); `npm run check:determinism` green (144 combinations, 0 mismatches).
+- Final commit: `93fb346` (`M32: align editor pointer and refresh saved drafts`).
+- Deferred: none.
