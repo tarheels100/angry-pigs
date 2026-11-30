@@ -845,3 +845,25 @@ editing.
 
 Consequence: editor chrome always describes the pointer and stage the user can see and edit. See
 `docs/pushes/M32-editor-preview-and-pointer-alignment.md`.
+
+## D53 (M33) — editor entry/exit is a toggle; gameplay drags are aim-or-pan
+
+The remaining editor reports exposed two lifecycle gaps and one input ambiguity.
+
+- **Opening the editor adopts the loaded level.** `openEditor` now takes the level definition held
+  by the game, not only a stage selected through the menu. Resume → Edit and Stage 1 → Edit therefore
+  produce the same populated piece list.
+- **Edit mode has explicit exits.** The HUD edit button toggles, `E` toggles, and the editor panel has
+  an `×` button. All exits play the current draft through the same final load path.
+- **The renderer uses the true backing/CSS scale.** `window.devicePixelRatio` is not necessarily the
+  exact ratio after the canvas backing size is rounded to integer device pixels. Using the nominal DPR
+  produced a horizontal scale error proportional to x: the crosshair drifted farther right, and a
+  window resize could coincidentally remove it. The renderer now derives scaleX/scaleY from the actual
+  backing and CSS dimensions.
+- **Gameplay left-drag is aim-or-pan.** A press within 90 CSS pixels of the launcher/pig starts the
+  existing aim gesture. A press elsewhere starts camera panning and spends no ammo. Manual panning
+  remains the camera focus until a level load or win resets it.
+
+Consequence: editor entry and exit are symmetric, the cursor annotation is pixel-accurate, and
+exploring the stage no longer accidentally fires the launcher. See
+`docs/pushes/M33-editor-entry-exit-and-game-panning.md`.

@@ -264,6 +264,19 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   panel.className = 'editor-panel';
   const title = document.createElement('div');
   title.className = 'editor-title';
+  const titleRow = document.createElement('div');
+  titleRow.className = 'editor-title-row';
+  const titleText = document.createElement('span');
+  titleText.className = 'editor-title-text';
+  const closeButton = document.createElement('button');
+  closeButton.className = 'editor-close';
+  closeButton.type = 'button';
+  closeButton.textContent = '×';
+  closeButton.title = 'close the level editor and play the stage (E)';
+  closeButton.addEventListener('click', () => closeEditor());
+  titleRow.appendChild(titleText);
+  titleRow.appendChild(closeButton);
+  title.appendChild(titleRow);
   const toolSection = section('Tool', 'what a press on the stage does: Esc select (default), q place, v move, g resize an edge, c copy, x delete, s settle');
   const paletteSection = section('Place a piece', 'pick a piece, then press the stage; the press puts it exactly where the pointer is');
   // M27: the two sections whose content changes length get a fixed height and scroll inside,
@@ -450,7 +463,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
   }
 
   function render(): void {
-    title.textContent = `level editor · ${draft.name} · ${tool}`;
+    titleText.textContent = `level editor · ${draft.name} · ${tool}`;
     renderTool();
     renderPalette();
     renderPieces();
@@ -978,7 +991,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       selectedIds = [];
       commit(cleared);
     }, 'throw the authored stage away; the stage foundations remain implicit'));
-    row.appendChild(button('close and play', 'editor-action', () => { closePanel(); deps.onClose(draftToLevelDef(draft)); }, 'close the editor and play the stage you built (Enter). Escape no longer closes the editor — it switches to the select tool.'));
+    row.appendChild(button('close and play', 'editor-action', closeEditor, 'close the editor and play the stage you built (Enter or E). Escape switches to the select tool.'));
     row.appendChild(button('export', 'editor-action', () => { exportBox.value = draftToJson(draft); }, 'write the stage as level JSON below; paste it into src/levels/'));
     row.appendChild(button('save', 'editor-action', () => deps.onSave(clone(draft)), 'store the draft in this browser so it survives a reload'));
     row.appendChild(button('load saved', 'editor-action', () => {
@@ -1059,6 +1072,13 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     render();
   }
 
+  /** Close edit mode and play the draft currently in the editor. */
+  function closeEditor(): void {
+    if (!open) return;
+    closePanel();
+    deps.onClose(draftToLevelDef(draft));
+  }
+
   function closePanel(): void {
     if (!open) return;
     open = false;
@@ -1079,8 +1099,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       openPanel();
     },
     close(): void {
-      closePanel();
-      deps.onClose(draftToLevelDef(draft));
+      closeEditor();
     },
     isOpen(): boolean {
       return open;
@@ -1232,9 +1251,8 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     pointerHover(point: { x: number; y: number }): void {
       if (!open) return;
-      // Hover moves the crosshair only. Keep the raw pointer position: clamping it to the stage
-      // makes the crosshair stick to the stage edge, so its apparent offset grows with distance
-      // from that edge. Placement and drags clamp independently where the bounds matter.
+      // The crosshair is a cursor annotation. Keep its raw pointer position so it follows the
+      // mouse exactly; placement and drags clamp independently where bounds are semantic.
       pointer = point;
       deps.onRepaint?.();
     },
@@ -1292,7 +1310,7 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
       }
       if (key === 'u') { undo(); return true; }
       if (key === 'd' || key === 'Delete') { deleteSelected(); return true; }
-      if (key === 'Enter') { closePanel(); deps.onClose(draftToLevelDef(draft)); return true; }
+      if (key === 'Enter' || key === 'e' || key === 'E') { closeEditor(); return true; }
       if (key === 'q') { setTool('place'); deps.onMessage('edit: tool place — a press puts the armed piece down'); return true; }
       if (key === 'v') { setTool('move'); deps.onMessage('edit: tool move — press a piece to grab it'); return true; }
       if (key === 'g') { setTool('resize'); deps.onMessage('edit: tool resize — press near an edge and drag'); return true; }

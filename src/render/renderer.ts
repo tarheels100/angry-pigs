@@ -123,7 +123,13 @@ export function createRenderer(canvas: HTMLCanvasElement, theme: Theme): Rendere
     },
     debugEnabled: () => debugEnabled,
     draw(frame, entities, layers) {
-      ctx.setTransform(viewport.dpr, 0, 0, viewport.dpr, 0, 0);
+      // The backing-store dimensions are integers while the CSS box may produce a fractional
+      // device scale. Use the actual backing/CSS ratios: using window.devicePixelRatio directly
+      // creates a scale error proportional to x (larger toward the canvas's right edge) whenever
+      // rounding changes that ratio. Resizing the window can coincidentally make it exact.
+      const scaleX = canvas.width / Math.max(1, viewport.width);
+      const scaleY = canvas.height / Math.max(1, viewport.height);
+      ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       drawFrame(ctx, currentTheme, frame, entities, viewport, { enabled: debugEnabled, stats: debugStats }, layers);
     },
   };

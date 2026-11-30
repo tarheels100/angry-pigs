@@ -6,7 +6,9 @@ same loader, validation, and physics a shipped stage uses (docs/level-format.md)
 
 ## Opening it
 
-- Press `E`, or the **edit** button in the HUD.
+- Press `E`, or the **edit** button in the HUD, to enter the editor. While the editor is open, `E`, the
+HUD edit button, **close and play**, or the **×** button at the panel's top-right exits edit mode and
+plays the current draft.
 - `Enter`, or the **close and play** button in the Draft section, closes it and hands the pointer back
   to aiming. `Escape` no longer closes the panel — it switches to the **select** tool, so a key pressed
   in the middle of arranging something does not throw the work away.
@@ -98,10 +100,11 @@ what makes outlines and the pointer dot follow what you just did instead of show
 answer.
 
 The pointer dot tracks the **cursor**, not a held button: `PointerSource.onHover` reports moves with
-no button held and the editor repaints them. The hover position is kept raw rather than clamped to
-the stage bounds, so the crosshair remains on the cursor even when the view is panned and the cursor
-is outside the stage rectangle. Aiming still ignores hover — the aim follows a drag, never the mouse —
-so the crosshair on the stage and the aim line are different things on purpose.
+no button held and the editor repaints them. The crosshair is a cursor annotation and keeps the raw
+hover position; authored placements and drags still clamp to the stage where bounds are semantic.
+The renderer uses the canvas backing-store's actual scale, so the dot stays on the mouse even when
+the device-pixel ratio is fractional. Aiming still ignores hover — the aim follows a drag, never the
+mouse — so the crosshair on the stage and the aim line are different things on purpose.
 
 ## Where a piece sits
 

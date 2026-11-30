@@ -20,6 +20,12 @@ async function open(page, url) {
   await page.waitForFunction(() => (document.querySelector('.overlay')?.dataset.overlay ?? '') === '');
 }
 
+/** Clear an adopted stage when a test wants to author a fresh one from scratch. */
+async function clearEditor(page) {
+  await page.evaluate(() => [...document.querySelectorAll('.editor-panel button')].find((button) => button.textContent === 'clear')?.click());
+  await page.waitForFunction(() => window.__editor.draft().pieces.length === 0, null, { timeout: 2000 });
+}
+
 test('the artifact loads offline from file:// with no extra requests', async () => {
   const { errors, requests } = await withPage(async (page) => {
     await open(page, artifactPath());
@@ -167,6 +173,32 @@ test('resizing during a drag still completes the gesture', async () => {
   });
 });
 
+test('the editor adopts the currently loaded level and has three exit paths (M33)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    // Resume leaves level 1 loaded. Entering edit mode must adopt that level, just as choosing
+    // stage 1 from the menu does.
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    assert.ok(await page.evaluate(() => window.__editor.draft().pieces.some((piece) => piece.kind === 'bird')), 'the loaded first level is in the pieces list');
+    assert.ok(await page.evaluate(() => window.__editor.draft().pieces.some((piece) => piece.kind === 'block')), 'the loaded first level has its blocks too');
+
+    // The HUD edit button toggles edit mode off.
+    await page.click('.hud-edit');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    // E closes it.
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+    // The panel's top-right close button closes it too.
+    await page.keyboard.press('e');
+    await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await page.click('.editor-close');
+    await page.waitForFunction(() => !window.__editor.isOpen(), null, { timeout: 2000 });
+  });
+});
+
 test('the editor crosshair tracks the mouse across the canvas (M32)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
@@ -194,11 +226,29 @@ test('the editor crosshair tracks the mouse across the canvas (M32)', async () =
   });
 });
 
+test('a gameplay drag away from the launcher pans without firing (M33)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    const before = await snapshot(page);
+    const cameraBefore = await page.evaluate(() => window.__camera.position());
+    const away = await screenOf(page, { x: 1700, y: 500 });
+    await page.mouse.move(away.x, away.y);
+    await page.mouse.down();
+    await page.mouse.move(away.x - 140, away.y, { steps: 5 });
+    await page.mouse.up();
+    const after = await snapshot(page);
+    const cameraAfter = await page.evaluate(() => window.__camera.position());
+    assert.equal(after.launches, before.launches, 'a drag away from the launcher spends no ammo');
+    assert.notDeepEqual(cameraAfter, cameraBefore, 'the drag panned the camera');
+  });
+});
+
 test('Load saved replaces the rendered stage immediately (M32)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     // Author and save a distinctive stage, then replace the editor's stage and load the save back.
     await page.keyboard.press('9');
@@ -1017,8 +1067,9 @@ test('the level editor places pieces and exports a level (M23)', async () => {
 
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
     assert.equal(await page.evaluate(() => document.querySelector('.editor-panel')?.style.display), 'flex', 'the panel is visible');
-    assert.match(await hudText(page), /level editor/, 'the HUD says the editor is open');
+    assert.match(await hudText(page), /edit:/, 'the HUD reports the editor state');
 
     // Palette slot 9 is the bird; a press on the stage places it at that world x.
     await page.keyboard.press('9');
@@ -1080,6 +1131,7 @@ test('Clear removes the old stage and close-and-play keeps it cleared (M30)', as
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     await page.keyboard.press('9');
     const bird = await screenOf(page, { x: 900, y: 840 });
@@ -1106,6 +1158,7 @@ test('the editor groups its controls, drags a piece, and turns it (M24)', async 
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     // The panel is grouped into labelled sections, and the controls carry tooltips.
     const chrome = await page.evaluate(() => ({
@@ -1170,6 +1223,7 @@ test('the editor holds the stage still, settles on demand, and drives its tools 
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     // While editing, nothing steps: the stage cannot fall out from under the author.
     const stepsBefore = await page.evaluate(() => window.__steps());
@@ -1264,6 +1318,7 @@ test('the editor outlines the piece it selected and shows its edge handles (M27)
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     await page.keyboard.press('9');
     const perch = await screenOf(page, { x: 1200, y: 840 });
@@ -1372,6 +1427,7 @@ test('the editor selects a group, copies it, and pans the camera while editing (
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     // A bird so the draft stays loadable, then three columns in a row.
     await page.keyboard.press('9');
@@ -1583,6 +1639,7 @@ test('the editor repaints its marks, keeps the camera, and survives the menu (M2
     await open(page, artifactPath());
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
+    await clearEditor(page);
 
     // Two blocks in the air, placed where the editor panel does not cover the canvas.
     await page.keyboard.press('1');

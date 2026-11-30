@@ -328,6 +328,15 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
 
 
+## M33 — editor lifecycle and gameplay aim-or-pan (docs/adr.md D53)
+
+| measurement | value | source | purpose |
+| --- | --- | --- | --- |
+| launcher aim hit radius | 90 CSS px | `AIM_HIT_RADIUS_PX` | presses near the queued pig aim; presses elsewhere pan |
+| editor exit paths | 3 | HUD toggle, `E`, panel `×` | every exit plays the current draft |
+| renderer scale | actual backing width / CSS width | `createRenderer.draw` | eliminates x-proportional crosshair drift from rounded device pixels |
+| adopted editor stage | currently loaded `game.level.def` | `openEditor` | Resume → Edit and Stage 1 → Edit show the same pieces |
+
 ## M32 — editor pointer alignment and saved-draft preview (docs/adr.md D52)
 
 | measurement | value | source | purpose |

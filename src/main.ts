@@ -68,7 +68,9 @@ if (!canvas || !hudEl || !appEl) {
     const cssWidth = Math.max(canvas!.clientWidth, 1);
     const cssHeight = Math.max(canvas!.clientHeight, 1);
     renderer.resize(cssWidth, cssHeight);
-    // Re-create so the viewport change is applied, then re-frame the current level.
+    // Re-create so the viewport change is applied, then re-frame the current level. The camera
+    // viewport must be the canvas's actual CSS box: using the backing-store width here caused a
+    // horizontal scale error that grew toward the canvas's right edge.
     camera = createCamera(renderer.viewport(), camera.world());
     camera.setZoom(camera.fitZoom());
     camera.panTo(camera.world().width / 2, camera.world().height / 2);
@@ -122,6 +124,7 @@ if (!canvas || !hudEl || !appEl) {
   }
 
   function loadLevelIndex(index: number): void {
+    gameplayCameraFocus = null;
     if (advanceTimer !== null) {
       clearTimeout(advanceTimer);
       advanceTimer = null;
@@ -145,6 +148,7 @@ if (!canvas || !hudEl || !appEl) {
   });
 
   bus.on('levelWon', (e) => {
+    gameplayCameraFocus = null;
     const best = save.record(e.levelId, { score: e.score, stars: e.stars, launches: game.rules.snapshot().launches });
     hud.setBest(hudBest(best));
     hud.message(`stage cleared: ${e.levelId} · ${e.score} · ${e.stars} stars · best ${best.score}`);
@@ -454,18 +458,31 @@ if (!canvas || !hudEl || !appEl) {
     // Opening the editor while a menu is on screen is allowed — the menu is dismissed by resume,
     // which returns to editing (M29). A second open does nothing.
     if (editor.isOpen()) return;
+    const cameraBefore = camera.position();
+    const zoomBefore = camera.zoom();
     editing = true;
     loop.stop();
-    // A stage picked from the menu while editing becomes the draft (M29).
-    if (adoptOnOpen) {
-      editor.adoptStage(adoptOnOpen);
-      adoptOnOpen = null;
-    }
+    // A stage picked from the menu while editing becomes the draft (M29). Otherwise adopt the
+    // level currently loaded by the game. This makes Resume -> Edit equivalent to choosing the
+    // same stage from the menu before editing.
+    const current = adoptOnOpen ?? game.level.def;
+    editor.adoptStage(current);
+    // adoptStage() clears the editor's current draft and previews the adopted level. Keep the
+    // authoring camera framing from the level already on screen rather than resetting it.
+    adoptOnOpen = null;
+    camera.panTo(cameraBefore.x, cameraBefore.y);
+    camera.setZoom(zoomBefore);
     editor.open();
     repaint?.();
   }
 
-  hud.onEdit(() => openEditor());
+  /** Toggle edit mode from the HUD or the E key. */
+  function toggleEditor(): void {
+    if (editor.isOpen()) editor.close();
+    else openEditor();
+  }
+
+  hud.onEdit(toggleEditor);
 
   const pointer = createPointerSource(canvas);
   /**
@@ -474,8 +491,10 @@ if (!canvas || !hudEl || !appEl) {
    * the user aimed at (M27: the resize handles sat to the right of where the cursor was).
    */
   function editorPoint(p: { x: number; y: number }): { x: number; y: number } {
-    const shake = camera.shakeOffset();
-    return camera.screenToWorld({ x: p.x - shake.x, y: p.y - shake.y });
+    // The renderer paints the whole world with the camera's CSS-pixel transform. Convert the
+    // pointer from canvas CSS pixels to world coordinates with that exact transform; do not add
+    // a second shake correction here (the renderer already includes shake in its translation).
+    return camera.screenToWorld(p);
   }
   /**
    * Camera panning while editing (M28). A press with the middle or right button drags the view
@@ -483,9 +502,22 @@ if (!canvas || !hudEl || !appEl) {
    * accepted too because that is what some mice and trackpads send.
    */
   let panFrom: { x: number; y: number } | null = null;
+  /** Gameplay pan gesture, distinct from the editor's middle/right-button pan. */
+  let gameplayPanFrom: { x: number; y: number } | null = null;
+  /** Manual gameplay camera position; follow(null) would otherwise recentre it every frame. */
+  let gameplayCameraFocus: { x: number; y: number } | null = null;
   /** Shift is a selection modifier for canvas presses, which carry no modifier state. */
   let shiftHeld = false;
   const isPanButton = (button: number): boolean => button === 1 || button === 2;
+  /** Screen-space radius around the launcher/pig where a drag aims instead of panning. */
+  const AIM_HIT_RADIUS_PX = 90;
+
+  /** Whether a canvas press is close enough to the launcher/pig to begin an aim. */
+  function pressStartsAim(p: { x: number; y: number }): boolean {
+    const pig = game.cannon.config().origin;
+    const screen = camera.worldToScreen(pig);
+    return Math.hypot(p.x - screen.x, p.y - screen.y) <= AIM_HIT_RADIUS_PX;
+  }
 
   pointer.onDown((p, button) => {
     // Audio needs a user gesture; the first press is the natural unlock point.
@@ -499,7 +531,12 @@ if (!canvas || !hudEl || !appEl) {
       editor.pointerDown(editorPoint(p), { shift: shiftHeld });
       return;
     }
-    game.beginAim();
+    if (pressStartsAim(p)) {
+      game.beginAim();
+    } else {
+      gameplayPanFrom = p;
+      gameplayCameraFocus = camera.position();
+    }
   });
   pointer.onMove((p) => {
     if (editor.isOpen()) {
@@ -517,6 +554,14 @@ if (!canvas || !hudEl || !appEl) {
       // A held press moves the selected piece; the drag commits on release (M24). The editor
       // repaints through its own onRepaint dep, so the outline and the dot follow the drag (M29).
       editor.pointerMove(editorPoint(p));
+      return;
+    }
+    if (gameplayPanFrom) {
+      const dx = (p.x - gameplayPanFrom.x) / camera.zoom();
+      const dy = (p.y - gameplayPanFrom.y) / camera.zoom();
+      const focus = gameplayCameraFocus ?? camera.position();
+      camera.panTo(focus.x - dx, focus.y - dy);
+      gameplayCameraFocus = camera.position();
       return;
     }
     game.dragAim(camera.screenToWorld(p));
@@ -537,6 +582,10 @@ if (!canvas || !hudEl || !appEl) {
       editor.pointerUp();
       return;
     }
+    if (gameplayPanFrom) {
+      gameplayPanFrom = null;
+      return;
+    }
     game.releaseAim();
   });
   pointer.onCancel(() => {
@@ -545,6 +594,7 @@ if (!canvas || !hudEl || !appEl) {
       editor.pointerUp();
       return;
     }
+    gameplayPanFrom = null;
     game.cancelAim();
   });
 
@@ -674,7 +724,7 @@ if (!canvas || !hudEl || !appEl) {
     if (screens.openKind() === null && editor.isOpen() && editor.key(mods.ctrl ? e.key.toLowerCase() : e.key, mods)) return;
     switch (e.key) {
       case 'e':
-        openEditor();
+        toggleEditor();
         break;
       case 't': {
         const ids = listThemes();
@@ -730,7 +780,7 @@ if (!canvas || !hudEl || !appEl) {
 
   /** Track the projectile while it flies; return to the level centre otherwise. */
   function followTarget(): { x: number; y: number } | null {
-    if (game.rules.snapshot().phase !== 'in_flight') return null;
+    if (game.rules.snapshot().phase !== 'in_flight') return gameplayCameraFocus;
     const pig = game.entities.byKind('pig')[0];
     return pig ? { x: pig.x, y: pig.y } : null;
   }

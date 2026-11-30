@@ -846,6 +846,19 @@ describe('level editor UI (M23)', () => {
     assert.deepEqual(editor.overlay().pointer, { x: 2600, y: 520 }, 'the same is true past the right edge');
   });
 
+  test('the editor can be closed with its close button or the E key (M33)', () => {
+    const { editor, mount, closes } = makeEditor();
+    editor.open();
+    findButton(mount, (text) => text === '×')!.click();
+    assert.equal(editor.isOpen(), false);
+    assert.equal(closes(), 1);
+
+    editor.open();
+    assert.ok(editor.key('e'));
+    assert.equal(editor.isOpen(), false);
+    assert.equal(closes(), 2);
+  });
+
   test('a group gets one material decision (M29)', () => {
     const { editor, mount, messages } = makeEditor();
     editor.open();
