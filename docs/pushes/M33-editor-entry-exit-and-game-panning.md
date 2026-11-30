@@ -24,7 +24,7 @@
 - [x] Add headless and browser regression coverage.
 - [x] Update editor, gameplay, ADR, and tuning documentation.
 - [x] Run `npm run check`, `npm run test:browser`, and `npm run check:determinism`.
-- [ ] Commit the completed work and push it.
+- [x] Commit the completed work and push it.
 
 ## Gates
 
@@ -53,3 +53,14 @@
 - 2026-11-27 — Gameplay presses within 90 CSS px of the launcher/pig aim; presses elsewhere pan the camera without spending ammo. Manual pan focus survives the camera follow loop and resets on level load/win.
 - 2026-11-27 — Browser coverage verifies Resume → Edit populates the first stage, all three exit paths work, the painted crosshair is aligned, and an away-from-launcher drag pans without firing.
 - 2026-11-27 — Gates green: `npm run check` (236 headless tests), `npm run test:browser` (45 browser tests), and `npm run check:determinism` (144 combinations, 0 mismatches).
+- 2026-11-27 — Committed as `841b84f` and pushed `main` to `origin/main`.
+
+## Closing outcome
+
+- The editor crosshair uses the renderer's actual backing/CSS scale and no longer drifts toward the canvas's right edge.
+- Resume → Edit adopts the loaded first stage and shows its pieces.
+- Edit mode exits through the HUD toggle, `E`, or the panel `×`.
+- Gameplay aiming is limited to the launcher/pig area; elsewhere dragging pans without firing.
+- Gates: `npm run check` green; `npm run test:browser` green (45/45); `npm run check:determinism` green (144 combinations, 0 mismatches).
+- Final commit: `841b84f` (`M33: fix editor lifecycle alignment and gameplay panning`).
+- Deferred: none.
