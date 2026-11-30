@@ -24,7 +24,7 @@
 - [x] Add headless and browser regression coverage.
 - [x] Update editor, level-format, ADR, and tuning documentation.
 - [x] Run `npm run check`, `npm run test:browser`, and `npm run check:determinism`.
-- [ ] Commit the completed work and push it.
+- [x] Commit the completed work and push it.
 
 ## Gates
 
@@ -49,3 +49,12 @@
 - 2026-11-27 — Added `resizeDraftBounds`: height changes translate the launcher, ground, and all pieces together; width changes recentre the ground shelf. The editor now reports dimensions, offers width/height buttons, paints the stage rectangle, and exposes right/bottom/corner resize handles.
 - 2026-11-27 — Headless regression covers model composition preservation and button/handle editing; browser regression confirms a real pointer drag changes both the draft and live preview bounds.
 - 2026-11-27 — Gates green: `npm run check` (233 headless tests), `npm run test:browser` (41 browser tests), and `npm run check:determinism` (144 combinations, 0 mismatches).
+- 2026-11-27 — Committed as `8c1394c` and pushed `main` to `origin/main`.
+
+## Closing outcome
+
+- The editor now shows the stage bounding box and supports both dimension buttons and direct resize-mode manipulation.
+- Stage bounds range from 2200 x 900 to 12000 x 3000; resizing preserves the authored composition and updates the live preview and camera.
+- Gates: `npm run check` green; `npm run test:browser` green (41/41); `npm run check:determinism` green (144 combinations, 0 mismatches).
+- Final commit: `8c1394c` (`M31: add editor stage dimension controls`).
+- Deferred: none.
