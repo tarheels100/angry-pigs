@@ -837,13 +837,13 @@ describe('level editor UI (M23)', () => {
     assert.deepEqual(editor.draft().pieces.map((p) => pieceAnchor(p)), before, 'hover never moves a piece');
   });
 
-  test('hover keeps the raw pointer position outside the stage bounds (M32)', () => {
+  test('hover confines the crosshair to the stage bounds', () => {
     const { editor } = makeEditor();
     editor.open();
     editor.pointerHover({ x: -180, y: 520 });
-    assert.deepEqual(editor.overlay().pointer, { x: -180, y: 520 }, 'the crosshair does not stick to the stage edge');
+    assert.deepEqual(editor.overlay().pointer, { x: 0, y: 520 }, 'the crosshair clamps to the left edge');
     editor.pointerHover({ x: 2600, y: 520 });
-    assert.deepEqual(editor.overlay().pointer, { x: 2600, y: 520 }, 'the same is true past the right edge');
+    assert.deepEqual(editor.overlay().pointer, { x: editor.draft().bounds.width, y: 520 }, 'the same is true past the right edge');
   });
 
   test('the editor can be closed with its close button or the E key (M33)', () => {

@@ -1251,9 +1251,9 @@ export function createEditor(deps: EditorDeps, mount: HTMLElement): LevelEditor 
     },
     pointerHover(point: { x: number; y: number }): void {
       if (!open) return;
-      // The crosshair is a cursor annotation. Keep its raw pointer position so it follows the
-      // mouse exactly; placement and drags clamp independently where bounds are semantic.
-      pointer = point;
+      // The crosshair is confined to the stage bounds: clamp the hover point the same way a
+      // placement does, so the dot never drifts into the empty area outside the level rectangle.
+      pointer = clampToDraft(draft, point);
       deps.onRepaint?.();
     },
     pointerUp(): void {

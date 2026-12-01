@@ -205,9 +205,6 @@ test('the editor crosshair tracks the mouse across the canvas (M32)', async () =
     await page.keyboard.press('e');
     await page.waitForFunction(() => window.__editor.isOpen(), null, { timeout: 2000 });
     const rect = await page.locator('#stage').boundingBox();
-    // Move the stage's left edge into the middle of the canvas. Hovering left of that edge used
-    // to clamp the crosshair to world x=0, making the error grow with distance from the edge.
-    await page.evaluate(() => window.__camera.panTo(0, window.__camera.position().y));
     for (const x of [450, 520, 760, 1040, 1240]) {
       await page.mouse.move(rect.x + x, rect.y + 300);
       await page.waitForTimeout(20);
@@ -223,6 +220,18 @@ test('the editor crosshair tracks the mouse across the canvas (M32)', async () =
       assert.ok(Math.abs(state.drawn.x - x) <= 1, `the crosshair is at the cursor at x=${x}: ${JSON.stringify(state)}`);
       assert.ok(Math.abs(state.boxWidth - state.cssWidth) <= 0.01, 'CSS and camera viewport widths agree');
     }
+    // The crosshair is confined to the stage bounds: pan the stage's left edge to the middle of
+    // the canvas, then hover left of it — the dot clamps to world x=0 instead of following.
+    await page.evaluate(() => window.__camera.panTo(0, window.__camera.position().y));
+    const edgeScreen = await page.evaluate(() => window.__camera.worldToScreen({ x: 0, y: 300 }).x);
+    await page.mouse.move(rect.x + Math.max(0, edgeScreen - 120), rect.y + 300);
+    await page.waitForTimeout(20);
+    const clamped = await page.evaluate(() => {
+      const pointer = window.__editor.overlay().pointer;
+      return { pointer, drawn: pointer ? window.__camera.worldToScreen(pointer) : null };
+    });
+    assert.equal(clamped.pointer?.x, 0, 'hovering left of the stage edge clamps the crosshair to world x=0');
+    assert.ok(Math.abs(clamped.drawn.x - edgeScreen) <= 1, 'the clamped dot is drawn on the stage edge');
   });
 });
 
