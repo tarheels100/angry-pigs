@@ -38,8 +38,13 @@ export function createPointerSource(canvas: HTMLCanvasElement): PointerSource {
 
   function point(e: PointerEvent): Vec2 {
     const rect = canvas.getBoundingClientRect();
-    // CSS pixels, not the dpr-scaled backing store.
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    // CSS pixels relative to the canvas's layout box (clientWidth/clientHeight).
+    // getBoundingClientRect() can return fractional dimensions that differ from the
+    // integer layout size; normalize so pointer coordinates match the viewport.
+    // Guard against zero size during initialization.
+    const scaleX = rect.width > 0 ? canvas.clientWidth / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.clientHeight / rect.height : 1;
+    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
   }
 
   function fire(gesture: Gesture, p: Vec2, button: number): void {

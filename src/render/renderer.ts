@@ -52,6 +52,8 @@ export function drawFrame(
   const zoom = frame.camera.zoom();
   const shake = frame.camera.shakeOffset();
   ctx.save();
+  // The renderer context is already scaled from CSS pixels to backing-store pixels. Translate in
+  // that CSS-pixel space; the active transform scales the translation into device pixels.
   ctx.translate(viewport.width / 2 + shake.x, viewport.height / 2 + shake.y);
   ctx.scale(zoom, zoom);
   ctx.translate(-pos.x, -pos.y);
@@ -107,12 +109,14 @@ export function createRenderer(canvas: HTMLCanvasElement, theme: Theme): Rendere
     viewport: () => viewport,
     resize(cssWidth, cssHeight) {
       const dpr = window.devicePixelRatio ?? 1;
+      // CSS pixels are the shared coordinate space for pointer events, camera mapping, and drawing.
+      // Keep the exact (possibly fractional) CSS box here; clientWidth/clientHeight are rounded.
       viewport = { width: cssWidth, height: cssHeight, dpr };
       // Only the backing store is set here. The canvas box is CSS-owned (`width: 100%`,
       // `height: calc(100vh - 56px)`); pinning inline styles froze the stage at the size the
       // page loaded with, so a resized or portrait window never reframed the level.
-      canvas.width = Math.round(cssWidth * dpr);
-      canvas.height = Math.round(cssHeight * dpr);
+      canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+      canvas.height = Math.max(1, Math.round(cssHeight * dpr));
     },
     setTheme(next) {
       currentTheme = next;
@@ -123,10 +127,8 @@ export function createRenderer(canvas: HTMLCanvasElement, theme: Theme): Rendere
     },
     debugEnabled: () => debugEnabled,
     draw(frame, entities, layers) {
-      // The backing-store dimensions are integers while the CSS box may produce a fractional
-      // device scale. Use the actual backing/CSS ratios: using window.devicePixelRatio directly
-      // creates a scale error proportional to x (larger toward the canvas's right edge) whenever
-      // rounding changes that ratio. Resizing the window can coincidentally make it exact.
+      // Camera coordinates are CSS pixels. The backing store is sized in device pixels, so use
+      // the actual backing/CSS ratios rather than the nominal (possibly fractional) DPR.
       const scaleX = canvas.width / Math.max(1, viewport.width);
       const scaleY = canvas.height / Math.max(1, viewport.height);
       ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);

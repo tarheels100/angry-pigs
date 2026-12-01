@@ -65,12 +65,13 @@ if (!canvas || !hudEl || !appEl) {
   let repaint: (() => void) | null = null;
 
   function refit(): void {
+    // Use the canvas's layout size (clientWidth/clientHeight) for the viewport so it matches
+    // the coordinate system used by pointer events (which are relative to getBoundingClientRect()
+    // but map 1:1 to the layout box). This avoids a fractional-pixel scale mismatch that caused
+    // the crosshair to drift horizontally.
     const cssWidth = Math.max(canvas!.clientWidth, 1);
     const cssHeight = Math.max(canvas!.clientHeight, 1);
     renderer.resize(cssWidth, cssHeight);
-    // Re-create so the viewport change is applied, then re-frame the current level. The camera
-    // viewport must be the canvas's actual CSS box: using the backing-store width here caused a
-    // horizontal scale error that grew toward the canvas's right edge.
     camera = createCamera(renderer.viewport(), camera.world());
     camera.setZoom(camera.fitZoom());
     camera.panTo(camera.world().width / 2, camera.world().height / 2);
@@ -125,6 +126,7 @@ if (!canvas || !hudEl || !appEl) {
 
   function loadLevelIndex(index: number): void {
     gameplayCameraFocus = null;
+    gameplayPanning = false;
     if (advanceTimer !== null) {
       clearTimeout(advanceTimer);
       advanceTimer = null;
@@ -149,6 +151,7 @@ if (!canvas || !hudEl || !appEl) {
 
   bus.on('levelWon', (e) => {
     gameplayCameraFocus = null;
+    gameplayPanning = false;
     const best = save.record(e.levelId, { score: e.score, stars: e.stars, launches: game.rules.snapshot().launches });
     hud.setBest(hudBest(best));
     hud.message(`stage cleared: ${e.levelId} · ${e.score} · ${e.stars} stars · best ${best.score}`);
@@ -506,6 +509,8 @@ if (!canvas || !hudEl || !appEl) {
   let gameplayPanFrom: { x: number; y: number } | null = null;
   /** Manual gameplay camera position; follow(null) would otherwise recentre it every frame. */
   let gameplayCameraFocus: { x: number; y: number } | null = null;
+  /** True while a manual gameplay pan owns the camera, so follow cannot overwrite it. */
+  let gameplayPanning = false;
   /** Shift is a selection modifier for canvas presses, which carry no modifier state. */
   let shiftHeld = false;
   const isPanButton = (button: number): boolean => button === 1 || button === 2;
@@ -536,6 +541,7 @@ if (!canvas || !hudEl || !appEl) {
     } else {
       gameplayPanFrom = p;
       gameplayCameraFocus = camera.position();
+      gameplayPanning = true;
     }
   });
   pointer.onMove((p) => {
@@ -557,8 +563,12 @@ if (!canvas || !hudEl || !appEl) {
       return;
     }
     if (gameplayPanFrom) {
+      // Apply only the incremental pointer delta. The previous implementation sampled the
+      // already-moving camera as the next gesture base, then the follow loop interpolated
+      // toward it, which made panning accelerate, drift, and oscillate.
       const dx = (p.x - gameplayPanFrom.x) / camera.zoom();
       const dy = (p.y - gameplayPanFrom.y) / camera.zoom();
+      gameplayPanFrom = p;
       const focus = gameplayCameraFocus ?? camera.position();
       camera.panTo(focus.x - dx, focus.y - dy);
       gameplayCameraFocus = camera.position();
@@ -780,6 +790,11 @@ if (!canvas || !hudEl || !appEl) {
 
   /** Track the projectile while it flies; return to the level centre otherwise. */
   function followTarget(): { x: number; y: number } | null {
+    // A manual gameplay pan owns the camera between shots. During flight the projectile takes
+    // over again so the player can still follow the pig.
+    if (gameplayPanning && game.rules.snapshot().phase !== 'in_flight') {
+      return camera.position();
+    }
     if (game.rules.snapshot().phase !== 'in_flight') return gameplayCameraFocus;
     const pig = game.entities.byKind('pig')[0];
     return pig ? { x: pig.x, y: pig.y } : null;
