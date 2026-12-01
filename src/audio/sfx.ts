@@ -32,6 +32,8 @@ export interface AudioContextLike {
   readonly state: 'running' | 'suspended' | 'closed';
   /** Real contexts can be resumed from a user gesture; test doubles may omit it. */
   resume?(): Promise<void> | void;
+  /** Real contexts can be suspended to silence output when the page loses focus. */
+  suspend?(): Promise<void> | void;
 }
 
 export type AudioContextFactory = () => AudioContextLike | null;
@@ -43,6 +45,8 @@ export interface Sfx {
   muted(): boolean;
   /** Create/resume the audio context on a user gesture; null when audio is unavailable. */
   unlock(): AudioContextLike | null;
+  /** Suspend the context so nothing sounds while the game is not in focus. */
+  suspend(): void;
   dispose(): void;
 }
 
@@ -131,6 +135,15 @@ export function createSfx(factory: AudioContextFactory = browserAudio): Sfx {
       if (!ctx) ctx = factory();
       if (ctx) resume(ctx);
       return ctx;
+    },
+    suspend() {
+      if (!ctx) return;
+      try {
+        const result = ctx.suspend?.();
+        if (result instanceof Promise) result.catch(() => undefined);
+      } catch {
+        /* a rejected suspend is not a reason to crash the game loop */
+      }
     },
     dispose() {
       for (const off of unsubscribes) off();

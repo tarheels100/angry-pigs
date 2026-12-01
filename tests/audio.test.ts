@@ -235,3 +235,27 @@ test('sfx without a context never throws', () => {
   bus.emit('impact', { aId: 'pig-1', bId: 'block-1', point: { x: 0, y: 0 }, energy: 1200 });
   bus.emit('destroyed', { id: 'block-1', cause: 'impact' });
 });
+
+test('sfx.suspend silences the context when the game loses focus, and unlock resumes it', () => {
+  const { context } = fakeWebAudio();
+  let suspended = 0;
+  let resumed = 0;
+  context.suspend = () => {
+    suspended++;
+  };
+  context.resume = () => {
+    resumed++;
+  };
+  const sfx = createSfx(() => context);
+  sfx.unlock();
+  assert.equal(resumed, 1, 'unlock resumes the context');
+  sfx.suspend();
+  assert.equal(suspended, 1, 'suspend is forwarded to the context');
+  sfx.suspend();
+  assert.equal(suspended, 2, 'suspend is idempotent, not conditional');
+  sfx.unlock();
+  assert.equal(resumed, 2, 'a later unlock resumes again');
+  // No context at all: suspend must not throw.
+  const headless = createSfx(() => null);
+  headless.suspend();
+});

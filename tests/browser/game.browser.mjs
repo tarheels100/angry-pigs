@@ -1774,3 +1774,56 @@ test('the editor repaints its marks, keeps the camera, and survives the menu (M2
     assert.ok(applied.materials.every((m) => m === 'stone'), `every selected piece became stone: ${applied.materials.join(',')}`);
   });
 });
+
+test('restarting a stage does not fade or restart the music (M34)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('m');
+    await page.waitForFunction(() => window.__music.playing() && window.__music.info().section !== '', null, { timeout: 4000 });
+    // Let the arrangement advance past bar 0, so a restart would be visible as a bar reset.
+    await page.waitForFunction(() => window.__music.info().bar >= 1, null, { timeout: 9000 });
+    const before = await page.evaluate(() => window.__music.info());
+
+    await page.keyboard.press('r');
+    await page.waitForFunction(() => window.__game.rules.snapshot().launches === 0 && window.__steps() > 0, null, { timeout: 4000 });
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => window.__music.info());
+    assert.equal(after.running, true, 'the track is still running after a restart');
+    assert.equal(after.stage, before.stage, 'the same stage is still selected');
+    assert.ok(after.bar >= before.bar, `the arrangement was not restarted (bar ${before.bar} -> ${after.bar})`);
+
+    // A real level transition still changes the track.
+    await page.keyboard.press('n');
+    await page.waitForFunction((prev) => window.__music.info().stage !== prev, before.stage, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__music.info().stage), 'stage-02', 'a level transition switches the recipe');
+  });
+});
+
+test('music is silenced while the game is not in focus and resumes on focus (M34)', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('m');
+    await page.waitForFunction(() => window.__music.playing() && window.__music.contextState() === 'running', null, { timeout: 4000 });
+
+    // Window blur suspends the shared audio context, so the soundtrack stops sounding.
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForFunction(() => window.__music.contextState() === 'suspended', null, { timeout: 2000 });
+
+    // A hidden tab does the same through visibilitychange.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(() => window.__music.contextState() === 'suspended', null, { timeout: 2000 });
+
+    // Back in focus (with a real gesture to satisfy autoplay policy) the context resumes.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.keyboard.press('q'); // a gesture: key handlers call unlockAudio()
+    await page.waitForFunction(() => window.__music.contextState() === 'running', null, { timeout: 4000 });
+    assert.equal(await page.evaluate(() => window.__music.playing()), true, 'the track is still the running recipe');
+  });
+});

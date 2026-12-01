@@ -208,9 +208,19 @@ if (!canvas || !hudEl || !appEl) {
     );
   }
 
+  /** The stage the soundtrack is currently on; a reload of the same stage must not re-start it. */
+  let musicStage: string | null = null;
+
   /** Start the recipe and name it only once the engine really has a graph: `start` is async,
-   * so announcing at call time would read a blank stage/section (M25). */
+   * so announcing at call time would read a blank stage/section (M25). A restart of the stage
+   * already playing just re-announces: the music keeps running, no fade out and back in —
+   * track changes happen only on real level transitions. */
   function startMusic(levelId: string, ammo: number): void {
+    if (options.music && levelId === musicStage && music.info().running) {
+      announceTrack(levelId, ammo);
+      return;
+    }
+    musicStage = levelId;
     if (!options.music) {
       void music.stop();
       announceTrack(levelId, ammo);
@@ -317,7 +327,21 @@ if (!canvas || !hudEl || !appEl) {
     // all (playtest item 2). A stage the editor invented has no recipe of its own, so the engine
     // performs stage-01's (docs/music-interface.md).
     music.setIntensity(INTENSITY[game.rules.snapshot().phase] ?? 0.5);
+    // startMusic skips the engine when the stage is unchanged, so a restart (same levelId)
+    // does not fade the track out and back in; only a real level transition changes tracks.
     startMusic(e.levelId, e.ammo);
+  });
+
+  // Audio follows focus: when the page is hidden or the window loses focus the shared context
+  // is suspended, so the soundtrack stops sounding; focus/visibility return resumes it. Resume
+  // needs a user gesture in some browsers, so the pointer/key handlers' unlockAudio() remains
+  // the reliable path — the focus listener is best-effort on top.
+  window.addEventListener('blur', () => sfx.suspend());
+  window.addEventListener('focus', () => unlockAudio());
+  // Optional chaining: the headless smoke test stubs a minimal document without listeners.
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) sfx.suspend();
+    else unlockAudio();
   });
 
   bus.on('impact', (e) => {
