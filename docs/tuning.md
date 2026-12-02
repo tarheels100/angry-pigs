@@ -348,6 +348,47 @@ loader still validates the expanded bodies (`tests/levels.test.ts` covers shippe
 | duplicate offsets | copies land at pointer with the original spacing kept | `duplicatePieces` | offsets are taken around the group's mean anchor, so a row of columns copies as a row |
 
 
+## M35 — four long-range, multi-storey levels
+
+Stages 07–10 put every target at least 1280 world units from the launcher and use occupied
+structures 572–711 units tall. Stone firebreaks between structure groups stop a low through-shot
+or ground debris from solving the whole stage at once; they are obstacles, never target roofs.
+`scratch/warmup-report.ts` reports zero damaged or moving bodies after load, and
+`scratch/shield-probe.ts` reports no exposed birds, prop overlap, or interpenetration on all ten
+stages.
+
+| stage | bodies (incl. ground) | birds / ammo | nearest target gap | tallest structure | greedy clear |
+| --- | --- | --- | --- | --- | --- |
+| stage-07 | 37 | 7 / 5 | 1330 | 686 | 2 pigs: 75@-40, 90@-20 |
+| stage-08 | 51 | 8 / 5 | 1300 | 696 | 2 pigs: 90@-35, 90@-20 |
+| stage-09 | 30 | 6 / 5 | 1280 | 572 | 2 pigs: 90@-5, 75@-30 |
+| stage-10 | 38 | 9 / 6 | 1280 | 711 | 2 pigs: 90@-35, 90@-20 |
+
+Single-shot sweeps (`scratch/sweep-probe.ts`, 495 combinations per stage, pull 20…90 and angle
+−40°…40°) show that the long-range collapses are precise rather than automatic. Stages 08–10 have
+no one-pig clear; stage 07 has exactly one. `scratch/greedy-probe.ts` finds the two-pig plans above,
+and `tests/levels.test.ts` replays them within the authored ammo.
+
+| stage | one-pig clears | birds killed | max blocks gone | no block destroyed | partially damaged | settle timeouts |
+| --- | --- | --- | --- | --- | --- | --- |
+| stage-07 | 1 | 817/3465 | 22 | 291 | 250 | 64 |
+| stage-08 | 0 | 390/3960 | 14 | 290 | 251 | 62 |
+| stage-09 | 0 | 105/2970 | 7 | 450 | 242 | 22 |
+| stage-10 | 0 | 259/4455 | 16 | 402 | 282 | 88 |
+
+The initial drafts had one-pig clears on stages 07 and 09. `scratch/m35-replay.ts` attributed those
+to through-shots and cross-structure debris; the firebreaks reduced stage 07 to 1/495 one-pig clears
+and stage 09 to 0/495 without changing any physics constant. After merging D54, all plans and
+sweeps were re-measured: stages 07 and 10 needed a new second arc (90@-20), stages 08 and 09 kept
+their plans, and the stage-08 sweep changed to the row above. Every stage still clears in two pigs.
+
+Each new stage has a separate recipe and section graph in `src/audio/tronStages.ts`: `Distant
+Thunder` (D mixolydian, 106 bpm), `Glass Meridian` (G dorian, 132), `Broken Causeway` (E phrygian,
+114), and `Crown of Static` (F# aeolian, 140, with a perfect-fourth final-drive lift). Browser
+playback through normal stage progression produced music-bus peaks 0.00516 / 0.00166 / 0.00499 /
+0.00269 respectively, with no page errors; automated coverage also asserts each stage selects the
+right named recipe and makes signal.
+
 ## M33 — editor lifecycle and gameplay aim-or-pan (docs/adr.md D53)
 
 | measurement | value | source | purpose |

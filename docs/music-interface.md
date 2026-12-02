@@ -72,7 +72,7 @@ export interface SectionDef {
 }
 ```
 
-Keys are the six shipped stage names, exactly as strings: `stage-01` … `stage-06`. A key no stage
+Keys are the ten shipped stage names, exactly as strings: `stage-01` … `stage-10`. A key no stage
 uses is never heard — allowed, not an error. The in-app level editor can produce stages with other
 names; those perform `stage-01`'s recipe, so give a new recipe a name a player can actually load.
 
@@ -255,7 +255,7 @@ To hear it (this needs a human ear; the automated tests cannot judge sound desig
 
 ## Pre-flight checklist for a new recipe
 
-- [ ] `id` is a real stage name (`stage-01`..`stage-06`) or a name a player can actually load
+- [ ] `id` is a real stage name (`stage-01`..`stage-10`) or a name a player can actually load
 - [ ] `root` + `mode` is a scale Tonal knows; `bpm` inside 60..180; `swing` inside 0..0.2
 - [ ] both progressions are integers 1..7 and non-empty
 - [ ] `start` names a section; every `next` successor exists and has weight > 0

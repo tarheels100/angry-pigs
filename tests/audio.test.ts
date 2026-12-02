@@ -72,7 +72,7 @@ test('every shipped stage has a recipe that validates', () => {
   }
 });
 
-test('stage recipes are distinguishable, and get darker as the stages go', () => {
+test('stage recipes are distinguishable, with original M35 arrangements and a finale', () => {
   const ids = Object.keys(STAGES);
   const names = ids.map((id) => STAGES[id]!.name);
   assert.equal(new Set(names).size, names.length, `stage names differ: ${names.join(' | ')}`);
@@ -83,8 +83,13 @@ test('stage recipes are distinguishable, and get darker as the stages go', () =>
   assert.equal(new Set(keys).size, keys.length, 'each stage sits in its own key and mode');
   const tempos = ids.map((id) => STAGES[id]!.bpm);
   assert.ok(new Set(tempos).size > 3, 'tempos vary');
+  // M35 stages are new compositions, not an old arrangement graph under a different key.
+  const originalGraphs = new Set(['stage-01', 'stage-02', 'stage-03', 'stage-04', 'stage-05', 'stage-06'].map((id) => STAGES[id]!.sections));
+  for (const id of ['stage-07', 'stage-08', 'stage-09', 'stage-10']) {
+    assert.ok(!originalGraphs.has(STAGES[id]!.sections), `${id} has its own composed arrangement`);
+  }
   // The last stage is the finale: it opens with a longer intro than the first stage does.
-  assert.ok(STAGES['stage-06']!.sections.intro!.bars > STAGES['stage-01']!.sections.intro!.bars);
+  assert.ok(STAGES['stage-10']!.sections.intro!.bars > STAGES['stage-01']!.sections.intro!.bars);
 });
 
 test('every stage key resolves to a seven-note scale the engine can voice', () => {
