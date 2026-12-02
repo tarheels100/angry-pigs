@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { LEVELS, WORLD, WORLD_MAX, SCENERY_KINDS, loadLevel, levelAt, validateLevel, type LevelDef } from '../src/levels/index.ts';
-import { GROUND_WIDTH } from '../src/levels/pieces.ts';
+import { GROUND_TOP, GROUND_WIDTH } from '../src/levels/pieces.ts';
 import { createPhysicsAdapter } from '../src/physics/adapter.ts';
 import { createEventBus } from '../src/core/eventBus.ts';
 import { createGame } from '../src/game/game.ts';
@@ -48,6 +48,19 @@ test('levelAt wraps and indexes the roster', () => {
   assert.equal(levelAt(0).name, LEVELS[0]!.name);
   assert.equal(levelAt(LEVELS.length).name, LEVELS[0]!.name);
   assert.equal(levelAt(-1).name, LEVELS[LEVELS.length - 1]!.name);
+});
+
+test('M35 adds four long-range levels with large, tall structures', () => {
+  assert.equal(LEVELS.length, 10, 'the original six stages plus four M35 stages');
+  for (const def of LEVELS.slice(6)) {
+    const targets = def.targets ?? [];
+    const nearestGap = Math.min(...targets.map((target) => target.x)) - def.cannon.x;
+    const tallest = Math.max(...def.objects.map((object) => GROUND_TOP - (object.y - (object.h ?? object.r ?? 0) / 2)));
+    assert.ok(nearestGap >= 1200, `${def.name} keeps a long empty approach (measured ${nearestGap})`);
+    assert.ok(tallest >= 500, `${def.name} has a substantial tall structure (measured ${tallest})`);
+    assert.ok(def.objects.length >= 20, `${def.name} is a large structure puzzle, not a single pedestal`);
+    assert.ok(targets.length >= 6, `${def.name} makes one collapse affect several birds`);
+  }
 });
 
 /** Fire one pig and let the world settle; returns birds killed and blocks destroyed. */
@@ -97,6 +110,11 @@ const WINNING_PLANS: Record<string, Array<{ pull: number; deg: number }>> = {
   'stage-04': [{ pull: 90, deg: -5 }, { pull: 75, deg: -45 }],
   'stage-05': [{ pull: 75, deg: -25 }, { pull: 90, deg: 0 }, { pull: 90, deg: -10 }],
   'stage-06': [{ pull: 75, deg: -40 }, { pull: 90, deg: -35 }, { pull: 90, deg: -25 }],
+  // M35 long-range collapses, measured by scratch/greedy-probe.ts after the firebreak pass.
+  'stage-07': [{ pull: 75, deg: -40 }, { pull: 75, deg: -15 }],
+  'stage-08': [{ pull: 90, deg: -35 }, { pull: 90, deg: -20 }],
+  'stage-09': [{ pull: 90, deg: -5 }, { pull: 75, deg: -30 }],
+  'stage-10': [{ pull: 90, deg: -35 }, { pull: 90, deg: -15 }],
 };
 
 /**

@@ -30,7 +30,7 @@ test('the artifact loads offline from file:// with no extra requests', async () 
   const { errors, requests } = await withPage(async (page) => {
     await open(page, artifactPath());
     assert.equal(await page.evaluate(() => window.__game.rules.snapshot().targetsTotal), 3);
-    assert.match(await hudText(page), /stage 1\/6/);
+    assert.match(await hudText(page), /stage 1\/10/);
   });
   assert.deepEqual(errors, [], 'no page or console errors');
     assert.ok(requests.every((url) => url.startsWith('file:') || url.startsWith('blob:')), `only the artifact and its own blob worker load: ${requests.join(', ')}`);
@@ -331,8 +331,8 @@ test('a winning shot reports stars and advances to the next stage', async () => 
     assert.match(await hudText(page), /★/);
 
     // Auto-advance (docs/adr.md D20 level flow).
-    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 4 && document.getElementById('hud').textContent.includes('stage 2/6'), null, { timeout: 4000 });
-    assert.match(await hudText(page), /stage 2\/6/);
+    await page.waitForFunction(() => window.__game.rules.snapshot().targetsTotal === 4 && document.getElementById('hud').textContent.includes('stage 2/10'), null, { timeout: 4000 });
+    assert.match(await hudText(page), /stage 2\/10/);
   });
 });
 
@@ -556,6 +556,31 @@ test('the soundtrack ships off and turns on from options (M22)', async () => {
   });
 });
 
+test('the four M35 stages select their own audible recipes', async () => {
+  await withPage(async (page) => {
+    await open(page, artifactPath());
+    await page.keyboard.press('m');
+    const expected = new Map([
+      [7, ['Distant Thunder', 106]],
+      [8, ['Glass Meridian', 132]],
+      [9, ['Broken Causeway', 114]],
+      [10, ['Crown of Static', 140]],
+    ]);
+    for (let stage = 2; stage <= 10; stage++) {
+      await page.keyboard.press('n');
+      await waitStat(page, 'level', `stage ${stage}/10`, `stage ${stage} loaded through normal progression`);
+      if (stage < 7) continue;
+      const id = `stage-${String(stage).padStart(2, '0')}`;
+      await page.waitForFunction((stageId) => window.__music.info().stage === stageId && window.__music.info().section !== '', id, { timeout: 5000 });
+      await page.waitForFunction(() => window.__music.peak() > 0.001, null, { timeout: 5000 });
+      const info = await page.evaluate(() => window.__music.info());
+      const [name, bpm] = expected.get(stage);
+      assert.equal(info.name, name, `${id} performs its own composition`);
+      assert.equal(info.bpm, bpm, `${id} performs at its composed tempo`);
+    }
+  });
+});
+
 test('resume hands control back to the round', async () => {
   // Playtest item 8: the overlay's resume button closed the menu but never restarted
   // the loop, so the round stayed paused with no menu on screen and restart did nothing.
@@ -585,7 +610,7 @@ test('nothing floats with no support under it', async () => {
   await withPage(async (page) => {
     await open(page, await baseUrl());
     await page.keyboard.press('2');
-    await waitStat(page, 'level', 'stage 2/6', 'stage 02 loaded');
+    await waitStat(page, 'level', 'stage 2/10', 'stage 02 loaded');
     await page.evaluate(({ pull, rad }) => {
       const origin = window.__game.cannon.config().origin;
       window.__game.beginAim();
@@ -713,7 +738,7 @@ test('the HUD names the pig waiting in the chamber (M18)', async () => {
     await page.keyboard.press('n');
     await page.keyboard.press('n');
     await page.keyboard.press('n');
-    await waitStat(page, 'level', 'stage 4/6', 'stage 04 loaded');
+    await waitStat(page, 'level', 'stage 4/10', 'stage 04 loaded');
     // The chamber label is written by the render loop, so it is waited for, not read instantly.
     await waitStat(page, 'next-pig', 'next bomb', 'bomb queued first');
 
@@ -741,7 +766,7 @@ test('a bomb detonates against structure (M18)', async () => {
     await open(page, artifactPath());
     // Stage 02 opens with the bomb, so the blast is testable without clearing first.
     await page.keyboard.press('n');
-    await waitStat(page, 'level', 'stage 2/6', 'stage 02 loaded');
+    await waitStat(page, 'level', 'stage 2/10', 'stage 02 loaded');
     await waitStat(page, 'next-pig', 'next bomb', 'the chamber holds a bomb');
 
     // The measured winning aim for this stage (docs/tuning.md): a shallow upward arc.
@@ -772,11 +797,11 @@ test('the title screen lists stages with best scores and starts the picked one (
 
     const labels = await overlayLabels(page);
     assert.match(labels[0] ?? '', /^play stage-01 · no record yet$/, 'a fresh browser has no records');
-    assert.equal(labels.length, 8, 'six stages plus options and resume');
+    assert.equal(labels.length, 12, 'ten stages plus options and resume');
 
     // Picking a stage loads it and hands control back.
     await page.click('[data-test="stage-2"]');
-    await waitStat(page, 'level', 'stage 3/6', 'stage 03 loaded from the title screen');
+    await waitStat(page, 'level', 'stage 3/10', 'stage 03 loaded from the title screen');
     assert.equal(await overlayKind(page), '', 'the overlay closes when a stage is picked');
     assert.equal((await snapshot(page)).phase, 'aiming', 'the loop resumed after the menu');
   });
@@ -793,7 +818,7 @@ test('the title screen can be opened and closed with Escape, and digits pick sta
     assert.equal(await overlayKind(page), 'title', 'Escape opens it again');
 
     await page.keyboard.press('2');
-    await waitStat(page, 'level', 'stage 2/6', 'digit keys jump to a stage');
+    await waitStat(page, 'level', 'stage 2/10', 'digit keys jump to a stage');
     assert.equal(await overlayKind(page), '', 'a stage pick closes the menu');
 
     // The menu pauses simulation: steps must not advance while it is open.
@@ -832,7 +857,7 @@ test('an option change survives a reload (M19)', async () => {
     // A reload goes back to the title screen (playtest item 1), not straight into play.
     assert.equal(await overlayKind(page), 'title', 'a reload opens the title screen');
     await page.click('[data-test="resume"]');
-    assert.equal(await page.evaluate(() => document.querySelector('[data-stat="level"]')?.textContent), 'stage 1/6');
+    assert.equal(await page.evaluate(() => document.querySelector('[data-stat="level"]')?.textContent), 'stage 1/10');
   });
 });
 
@@ -887,11 +912,11 @@ test('forgetting best scores clears the title screen records (M19)', async () =>
   });
 });
 
-test('the last stage mixes materials and opens with a bomb (M20)', async () => {
+test('stage 06 mixes materials and opens with a bomb (M20)', async () => {
   await withPage(async (page) => {
     await open(page, await baseUrl());
     await page.keyboard.press('6');
-    await waitStat(page, 'level', 'stage 6/6', 'stage 06 loaded by digit key');
+    await waitStat(page, 'level', 'stage 6/10', 'stage 06 loaded by digit key');
     const snap = await snapshot(page);
     assert.equal(snap.targetsTotal, 5, 'the finale ships five birds');
     assert.equal(snap.ammoLeft, 5, 'five pigs, one per bird at worst');
@@ -915,7 +940,7 @@ test('the artifact boots and plays with every network request blocked (D6)', asy
     await open(page, artifactPath());
     await page.waitForFunction(() => window.__steps() > 0, null, { timeout: 10_000 });
     const hud = await hudText(page);
-    assert.match(hud, /stage \d+\/6/, `a stage loaded without network: ${hud}`);
+    assert.match(hud, /stage \d+\/10/, `a stage loaded without network: ${hud}`);
     assert.equal(await page.evaluate(() => document.getElementById('error')?.textContent ?? ''), '', 'no error banner');
   });
 });
@@ -1022,7 +1047,7 @@ test('a blast shoves surviving bodies away from the bomb (M23)', async () => {
   await withPage(async (page) => {
     await open(page, artifactPath());
     await page.keyboard.press('n');
-    await waitStat(page, 'level', 'stage 2/6', 'stage 02 loaded');
+    await waitStat(page, 'level', 'stage 2/10', 'stage 02 loaded');
     await waitStat(page, 'next-pig', 'next bomb', 'the chamber holds a bomb');
 
     // The blast has to land on structure for the measurement to mean anything, so a few

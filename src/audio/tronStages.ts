@@ -68,6 +68,132 @@ const EPIC: Sections = {
   drive2: { ...STD.drive2!, transpose: 2 },
 };
 
+/** M35: a patient, wide-open arc for the long approach and unequal twin keeps. */
+const DISTANT: Sections = {
+  intro: {
+    bars: 12, filter: 0.28,
+    layers: { pad: 1, ping: 0.8, arp: 0.35, hats: 0.25 },
+    next: [['build', 1]],
+  },
+  build: {
+    bars: 8, filter: 0.55, kick: 'half', riser: true,
+    layers: { pad: 0.8, arp: 0.65, bass: 0.45, kick: 0.55, hats: 0.45, ping: 0.5 },
+    next: [['drive', 1]],
+  },
+  drive: {
+    bars: 24, filter: 0.82, kick: 'four', fill: true,
+    layers: { kick: 0.95, clap: 0.75, hats: 0.8, bass: 0.9, arp: 0.75, pad: 0.65, lead: 0.7 },
+    next: [['breakdown', 0.45], ['drive2', 0.55]],
+  },
+  breakdown: {
+    bars: 8, filter: 0.4, riser: true,
+    layers: { pad: 1, arp: 0.45, lead: 0.65, ping: 0.8, hats: 0.25 },
+    next: [['drive2', 1]],
+  },
+  drive2: {
+    bars: 24, filter: 1, kick: 'four', fill: true, prog: 'B',
+    layers: { kick: 1, clap: 0.85, hats: 0.9, bass: 1, arp: 0.9, pad: 0.55, lead: 1, ping: 0.35 },
+    next: [['drive', 0.45], ['breakdown', 0.55]],
+  },
+};
+
+/** M35: clipped broken beats and bright upper voices for the stepped glass skyline. */
+const MERIDIAN: Sections = {
+  intro: {
+    bars: 6, filter: 0.42,
+    layers: { pad: 0.7, arp: 0.65, ping: 0.85, hats: 0.5 },
+    next: [['build', 1]],
+  },
+  build: {
+    bars: 8, filter: 0.65, kick: 'broken', fill: true,
+    layers: { arp: 0.8, bass: 0.65, kick: 0.75, hats: 0.75, pad: 0.5, ping: 0.45 },
+    next: [['drive', 1]],
+  },
+  drive: {
+    bars: 16, filter: 0.9, kick: 'broken', fill: true,
+    layers: { kick: 1, clap: 0.8, hats: 1, bass: 0.9, arp: 1, lead: 0.75, pad: 0.35 },
+    next: [['bridge', 0.65], ['drive2', 0.35]],
+  },
+  bridge: {
+    bars: 8, filter: 0.52, kick: 'half', riser: true,
+    layers: { kick: 0.55, hats: 0.65, bass: 0.45, arp: 0.6, pad: 0.9, lead: 0.85, ping: 0.6 },
+    next: [['drive2', 1]],
+  },
+  drive2: {
+    bars: 16, filter: 1, kick: 'four', fill: true, prog: 'B',
+    layers: { kick: 1, clap: 1, hats: 1, bass: 1, arp: 0.85, lead: 1, pad: 0.5, ping: 0.5 },
+    next: [['drive', 0.5], ['bridge', 0.5]],
+  },
+};
+
+/** M35: swinging, syncopated siege music with a falling-second harmony and dark breakdown. */
+const CAUSEWAY: Sections = {
+  intro: {
+    bars: 8, filter: 0.3,
+    layers: { pad: 1, arp: 0.4, ping: 0.65 },
+    next: [['build', 1]],
+  },
+  build: {
+    bars: 8, filter: 0.58, kick: 'four', riser: true, fill: true,
+    layers: { pad: 0.65, arp: 0.7, bass: 0.7, kick: 0.8, hats: 0.55, clap: 0.45 },
+    next: [['drive', 1]],
+  },
+  drive: {
+    bars: 20, filter: 0.86, kick: 'four', fill: true,
+    layers: { kick: 1, clap: 0.9, hats: 0.85, bass: 1, arp: 0.7, lead: 0.85, pad: 0.45 },
+    next: [['bridge', 0.5], ['breakdown', 0.3], ['drive2', 0.2]],
+  },
+  bridge: {
+    bars: 8, filter: 0.68, kick: 'broken',
+    layers: { kick: 0.85, hats: 0.75, bass: 0.9, arp: 0.9, lead: 0.55, ping: 0.65 },
+    next: [['drive2', 0.7], ['breakdown', 0.3]],
+  },
+  breakdown: {
+    bars: 6, filter: 0.36, riser: true,
+    layers: { pad: 1, arp: 0.5, lead: 0.75, ping: 0.8 },
+    next: [['drive2', 1]],
+  },
+  drive2: {
+    bars: 20, filter: 1, kick: 'four', fill: true, transpose: -2,
+    layers: { kick: 1, clap: 1, hats: 1, bass: 1, arp: 0.85, lead: 1, pad: 0.6, ping: 0.3 },
+    next: [['drive', 0.5], ['bridge', 0.5]],
+  },
+};
+
+/** M35: the finale's long ceremonial opening, full siege drive, and perfect-fourth crown lift. */
+const CROWN: Sections = {
+  intro: {
+    bars: 16, filter: 0.32,
+    layers: { pad: 1, ping: 0.9, arp: 0.35, hats: 0.25 },
+    next: [['build', 1]],
+  },
+  build: {
+    bars: 12, filter: 0.62, kick: 'half', riser: true, fill: true,
+    layers: { pad: 0.85, arp: 0.7, bass: 0.55, kick: 0.65, hats: 0.6, lead: 0.45 },
+    next: [['drive', 1]],
+  },
+  drive: {
+    bars: 24, filter: 0.9, kick: 'four', fill: true,
+    layers: { kick: 1, clap: 1, hats: 0.95, bass: 1, arp: 0.85, lead: 0.9, pad: 0.55, ping: 0.25 },
+    next: [['bridge', 0.35], ['breakdown', 0.35], ['drive2', 0.3]],
+  },
+  bridge: {
+    bars: 8, filter: 0.72, kick: 'broken',
+    layers: { kick: 0.9, clap: 0.6, hats: 0.85, bass: 1, arp: 1, lead: 0.65, pad: 0.4 },
+    next: [['drive2', 1]],
+  },
+  breakdown: {
+    bars: 8, filter: 0.44, riser: true,
+    layers: { pad: 1, arp: 0.55, lead: 0.85, ping: 0.75, hats: 0.3 },
+    next: [['drive2', 1]],
+  },
+  drive2: {
+    bars: 24, filter: 1, kick: 'four', fill: true, transpose: 5, prog: 'B',
+    layers: { kick: 1, clap: 1, hats: 1, bass: 1, arp: 1, lead: 1, pad: 0.65, ping: 0.45 },
+    next: [['drive', 0.4], ['bridge', 0.35], ['breakdown', 0.25]],
+  },
+};
+
 // ── the stages ──
 
 export const STAGES: Record<string, StageDef> = {
@@ -117,6 +243,38 @@ export const STAGES: Record<string, StageDef> = {
     progs: { A: [1, 5, 6, 4], B: [1, 2, 5, 1] },
     bassPatterns: [1, 2, 0], arpShapes: [0, 2, 4],
     sections: EPIC, start: 'intro',
+  },
+
+  // Long-range twin keeps. D mixolydian and a laid-back half-time build give the approach space.
+  'stage-07': {
+    id: 'stage-07', name: 'Distant Thunder', seed: 707, bpm: 106, root: 'D', mode: 'mixolydian', swing: 0.08,
+    progs: { A: [1, 7, 4, 1], B: [1, 5, 4, 7] },
+    bassPatterns: [0, 3], arpShapes: [1, 4],
+    sections: DISTANT, start: 'intro',
+  },
+
+  // Glass skyline. G dorian, clipped broken beats, and bright ping/arp voices glitter above the bass.
+  'stage-08': {
+    id: 'stage-08', name: 'Glass Meridian', seed: 808, bpm: 132, root: 'G', mode: 'dorian', swing: 0.02,
+    progs: { A: [1, 4, 2, 7], B: [1, 6, 4, 5] },
+    bassPatterns: [2, 3], arpShapes: [0, 3, 5],
+    sections: MERIDIAN, start: 'intro',
+  },
+
+  // High causeway. E phrygian's falling second and the heaviest swing make the span feel precarious.
+  'stage-09': {
+    id: 'stage-09', name: 'Broken Causeway', seed: 909, bpm: 114, root: 'E', mode: 'phrygian', swing: 0.12,
+    progs: { A: [1, 2, 7, 1], B: [1, 6, 2, 5] },
+    bassPatterns: [3, 1], arpShapes: [2, 4],
+    sections: CAUSEWAY, start: 'intro',
+  },
+
+  // Fortified finale. F# aeolian at 140 bpm, crowned by a perfect-fourth lift in the last drive.
+  'stage-10': {
+    id: 'stage-10', name: 'Crown of Static', seed: 1010, bpm: 140, root: 'F#', mode: 'aeolian', swing: 0,
+    progs: { A: [1, 6, 4, 7], B: [1, 7, 6, 5] },
+    bassPatterns: [4, 2], arpShapes: [1, 3, 5],
+    sections: CROWN, start: 'intro',
   },
 };
 

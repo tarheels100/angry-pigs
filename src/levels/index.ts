@@ -7,6 +7,10 @@ import { LEVEL_03 } from './l03.ts';
 import { LEVEL_04 } from './l04.ts';
 import { LEVEL_05 } from './l05.ts';
 import { LEVEL_06 } from './l06.ts';
+import { LEVEL_07 } from './l07.ts';
+import { LEVEL_08 } from './l08.ts';
+import { LEVEL_09 } from './l09.ts';
+import { LEVEL_10 } from './l10.ts';
 
 /** Level format v0 (docs/level-format.md). Levels are authored as data and
  * compiled into the bundle at build time — the shipped build fetches nothing (D6). */
@@ -106,7 +110,10 @@ export const WORLD = { width: 2200, height: 900 };
 /** Maximum dimensions an editor-authored stage may declare. The gameplay world stays at 2200 x 900. */
 export const WORLD_MAX = { width: 12000, height: 3000 };
 
-export const LEVELS: LevelDef[] = [LEVEL_01, LEVEL_02, LEVEL_03, LEVEL_04, LEVEL_05, LEVEL_06];
+export const LEVELS: LevelDef[] = [
+  LEVEL_01, LEVEL_02, LEVEL_03, LEVEL_04, LEVEL_05,
+  LEVEL_06, LEVEL_07, LEVEL_08, LEVEL_09, LEVEL_10,
+];
 
 export function levelAt(index: number): LevelDef {
   // Wrap in both directions: the roster is a cycle, and the UI can step backwards.

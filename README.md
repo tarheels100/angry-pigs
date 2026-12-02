@@ -10,7 +10,8 @@ abstract light-powered cannon, and the targets are **birds**. Visual style is
 bodies, launcher and creature art, viewport framing, background scale) applied, and the
 follow-up pass that scaled the stages up (M21) and replaced the soundtrack (M22). The game runs
 in a browser from a single self-contained
-`dist/index.html`: six escalating stages, drag aim, trajectory preview, typed ammo (basic,
+`dist/index.html`: ten stages (including four long-range, multi-storey structure puzzles), drag aim,
+trajectory preview, typed ammo (basic,
 heavy, bomb, cluster) with a bomb blast and a cluster spread, per-impact damage with partial
 destruction, crush/fall attribution, star scoring, camera follow and re-framing, a level
 warm-up so nothing starts partly damaged, glass/wood/stone/metal structures that take
@@ -21,10 +22,10 @@ the loop is paused behind it), an options screen whose settings survive a reload
 composed per stage with Tonal and played by Tone.js (off by default), the Tron theme (default) plus a Pixel
 theme proving the theme contract, and deployed to GitHub Pages
 (`https://tarheels100.github.io/angry-pigs/`).
-Gates: `npm run check` (typecheck + 159 headless tests + build), `npm run test:browser` (29
+Gates: `npm run check` (typecheck + 238 headless tests + build), `npm run test:browser` (48
 Playwright tests against the built artifact, including a boot with every network request
 aborted), and `npm run check:determinism` (the same
-bundle run in node and chromium, 144 combos, 0 mismatches) — all three run in CI. Best
+bundle run in node and chromium, 240 combos, 0 mismatches) — all three run in CI. Best
 results and options persist in `localStorage` (D24, D35).
 
 The playtest pass after M20 (`docs/pushes/post-m20-playtest.md`) fixed the eight things a
@@ -490,7 +491,8 @@ progression and chord-tone melody from the level seed (pure, deterministic, no a
 `src/audio/playback.ts` plays it with Tone.js synths on Tone's transport (docs/adr.md D40).
 
 **Acceptance:** headless tests assert the same stage composes the same track, six stages compose
-six different tracks, and every note is a real pitch inside the loop; browser tests assert the
+six different tracks (M22; the roster now has ten per-stage recipes), and every note is a real pitch
+inside the loop; browser tests assert the
 HUD names the track, the track changes with the stage, and turning music off stops the transport.
 
 ## Later / optional

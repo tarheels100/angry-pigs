@@ -154,6 +154,13 @@ Barrier walls belong in front of a shelter, not behind it — a flat shot lands 
 and dies there, so the wall is only worth building when the intended solution is an arc that
 clears it and descends (rule 2, and the landing table in `docs/tuning.md`).
 
+Stages 07–10 (M35) use the same 2200 x 900 frame differently: their nearest targets are 1280–1330
+units from the launcher, leaving most of the stage as an empty long-range approach. Their occupied
+towers and bridge are 572–711 units tall. Birds sit on internal floors in the gaps between columns,
+never inside a column; each still has a destructible roof above it. Stone firebreaks between
+structure groups stop through-shots and rolling debris from clearing several independent puzzles
+in one shot. The measured sweeps and winning plans are in `docs/tuning.md`.
+
 ## bird variants
 
 A bird object may carry `variant`: `runner`, `worker`, or `broody`. It is presentation only
