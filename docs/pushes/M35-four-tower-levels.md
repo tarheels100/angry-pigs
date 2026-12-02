@@ -24,7 +24,7 @@
 - [x] Add/update focused tests for level and music contracts.
 - [x] Run simulation probes, tune only level content as needed, and record measured results in `docs/tuning.md`.
 - [x] Run all required gates and inspect the final diff.
-- [ ] Commit and push the completed work; record final outcome here.
+- [x] Commit and push the completed work; record final outcome here.
 
 ## Required gates
 
@@ -51,7 +51,7 @@
 
 ## Resume state
 
-- **Current HEAD:** `a632ed3`
+- **Current HEAD:** `6057b53` (implementation commit; push confirmed on `origin/feature/m35-four-tower-levels`)
 - **Last green gate:** `npm run check` (238 headless), `npm run test:browser` (48/48), and `npm run check:determinism` (240 outcomes, 0 mismatches), all on the final content.
 - **Useful constants / measurements:** Stages 07–10 nearest-target gaps 1330 / 1300 / 1280 / 1280; heights 686 / 696 / 572 / 711; ammo 5 / 5 / 5 / 6. Winning plans and sweep numbers are in `docs/tuning.md`.
 
@@ -60,6 +60,8 @@
 Implementation and verification are complete. The roster now has ten stages; stages 07–10 provide
 long-range, tall-structure collapse puzzles and four distinct procedural compositions. All
 acceptance criteria and required gates passed. No physics or interface changes were needed.
+Implementation commit `6057b53` was pushed to `origin/feature/m35-four-tower-levels`; this closeout
+is recorded in a following documentation commit.
 
 **Deferred / follow-up:** Human listening judgement remains subjective; automated browser coverage
 proves recipe selection and audible signal but cannot judge musical taste. No other work deferred.
