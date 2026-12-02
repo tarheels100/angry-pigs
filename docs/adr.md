@@ -503,7 +503,8 @@ amount, and the push ran *after* damage, so bodies about to die absorbed it.
 - tilts the push upward (`LIFT`) and adds angular velocity proportional to the outward direction
   (`SPIN`), so a heap pops and tumbles rather than sliding as one neat line. No RNG.
 
-`IMPULSE_SCALE` in `src/game/game.ts` is **2**, not higher. At 2.5 and 3 the heap is chaotic
+`IMPULSE_SCALE` in `src/game/game.ts` was **2**, not higher (superseded by D54: with the radius
+measured to the nearest body surface, 2 breaks determinism, so it is 1.5). At 2.5 and 3 the heap is chaotic
 enough that last-ulp float differences between the node and chromium V8 builds flip sleep and
 settle transitions, and `check:determinism` reports mismatches. The measurement is in
 docs/tuning.md: scale 2 moves survivors up to 141 units (mean 53, peak 5.5 units/step against a
@@ -867,3 +868,26 @@ The remaining editor reports exposed two lifecycle gaps and one input ambiguity.
 Consequence: editor entry and exit are symmetric, the cursor annotation is pixel-accurate, and
 exploring the stage no longer accidentally fires the launcher. See
 `docs/pushes/M33-editor-entry-exit-and-game-panning.md`.
+
+## D54 (M34) — the blast radius is measured to the nearest part of a body
+
+**Status:** accepted
+
+Playtest: a bomb on top of a long glass bar broke the bar but left the wooden supports standing.
+The blast measured falloff from the blast centre to each body's *centre*, so a tall support's
+centre sat outside the 130-unit radius and the body was skipped entirely (`dist > radius`),
+while the thin bar's centre was at the blast and took the full damage.
+
+`explode` (`src/physics/matterAdapter.ts`) now measures the radius to the nearest surface of the
+body — `circleRadius` for round bodies, the (rotated) bounds box for boxes — and keeps the push
+direction centre-to-centre. Falloff is still linear, now from that nearest surface: a body whose
+nearest edge is at the radius takes nothing; a blast centre inside a body reads distance 0.
+
+Because the nearest surface is always closer than the centre, the same impulse now shoves more
+bodies harder, and at `IMPULSE_SCALE` 2 the wider blast pushed `check:determinism` to 4 mismatches
+(settle-step counts flipping between the node and chromium V8 builds, the D41 failure mode).
+`IMPULSE_SCALE` is therefore **1.5** (1.6 already mismatches; 1.5 is clean at 0/144). Measured in
+docs/tuning.md: `scratch/bomb-top-probe.ts` (glass bar on three wood posts, blast on the bar top)
+now damages the centre post 12.4 → 8.9 hp where it previously took nothing, and
+`scratch/blast-probe.ts` survivors move up to 204 units (mean 105, peak 6.66 units/step). All six
+stages remain clearable; winning plans were re-derived with `scratch/greedy-probe.ts`.

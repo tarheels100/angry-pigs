@@ -102,19 +102,20 @@ function newStage(levelIndex: number) {
  * replays a measured plan rather than aiming at birds.
  */
 const WINNING_PLANS: Record<string, Array<{ pull: number; deg: number }>> = {
-  // Re-measured after M23 (softer glass, mass-aware blast): scratch/greedy-probe.ts replays
-  // these and reports pigs used per stage.
+  // Re-measured after the blast radius moved to the nearest body surface with IMPULSE_SCALE 1.5
+  // (D54): the blast reaches supports under a roof, so the arcs moved again.
+  // scratch/greedy-probe.ts replays these and reports pigs used per stage.
   'stage-01': [{ pull: 75, deg: -20 }, { pull: 90, deg: -10 }],
-  'stage-02': [{ pull: 63, deg: -10 }, { pull: 90, deg: -25 }, { pull: 90, deg: 5 }],
-  'stage-03': [{ pull: 75, deg: -20 }, { pull: 63, deg: -45 }],
-  'stage-04': [{ pull: 90, deg: -5 }, { pull: 75, deg: -45 }],
-  'stage-05': [{ pull: 75, deg: -25 }, { pull: 90, deg: 0 }, { pull: 90, deg: -10 }],
-  'stage-06': [{ pull: 75, deg: -40 }, { pull: 90, deg: -35 }, { pull: 90, deg: -25 }],
-  // M35 long-range collapses, measured by scratch/greedy-probe.ts after the firebreak pass.
-  'stage-07': [{ pull: 75, deg: -40 }, { pull: 75, deg: -15 }],
+  'stage-02': [{ pull: 75, deg: -5 }, { pull: 90, deg: -10 }, { pull: 75, deg: -20 }],
+  'stage-03': [{ pull: 90, deg: -15 }, { pull: 90, deg: -10 }],
+  'stage-04': [{ pull: 90, deg: -25 }, { pull: 90, deg: -20 }],
+  'stage-05': [{ pull: 63, deg: -35 }, { pull: 90, deg: 0 }, { pull: 90, deg: -10 }],
+  'stage-06': [{ pull: 90, deg: -25 }, { pull: 90, deg: -15 }],
+  // M35 long-range collapses, re-measured after merging D54's nearest-surface blast radius.
+  'stage-07': [{ pull: 75, deg: -40 }, { pull: 90, deg: -20 }],
   'stage-08': [{ pull: 90, deg: -35 }, { pull: 90, deg: -20 }],
   'stage-09': [{ pull: 90, deg: -5 }, { pull: 75, deg: -30 }],
-  'stage-10': [{ pull: 90, deg: -35 }, { pull: 90, deg: -15 }],
+  'stage-10': [{ pull: 90, deg: -35 }, { pull: 90, deg: -20 }],
 };
 
 /**

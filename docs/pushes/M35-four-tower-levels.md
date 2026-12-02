@@ -65,3 +65,12 @@ is recorded in a following documentation commit.
 
 **Deferred / follow-up:** Human listening judgement remains subjective; automated browser coverage
 proves recipe selection and audible signal but cannot judge musical taste. No other work deferred.
+
+## D54 integration (pre-PR)
+
+Merged `origin/main` at `b054075` before opening the PR. Resolved the sole conflict in
+`tests/levels.test.ts` by keeping D54's stage 01–06 plans alongside the M35 entries. Re-ran
+`scratch/greedy-probe.ts`: stages 07 and 10 needed their second shot changed to `90@-20`; stages
+08 and 09 retained their plans. All ten stages still clear within ammo. Re-ran the M35 sweep and
+updated `docs/tuning.md` (only stage 08's sweep numbers changed). Post-merge gates are green:
+238 headless tests, 48 browser tests, and 240 determinism combinations with 0 mismatches.

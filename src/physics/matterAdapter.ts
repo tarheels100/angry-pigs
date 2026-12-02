@@ -363,17 +363,29 @@ export function createMatterAdapter(init: WorldInit): PhysicsAdapter {
    * after the push, so a body the blast destroys leaves as crumble rather than being
    * flung, and a body that survives carries the shove into the next step
    * (docs/adr.md D41).
+   *
+   * The radius is measured to the **nearest part of the body**, not its centre: a blast
+   * on top of a tall bar reaches the bar's top edge, so supports under a roof take the
+   * blast instead of being shielded by their own centre distance (D54).
    */
   function explode(center: Vec2, options: ExplosionOptions): void {
     for (const t of [...tracked.values()]) {
       if (t.destroyed || t.body.isStatic || !Number.isFinite(t.health)) continue;
       const dx = t.body.position.x - center.x;
       const dy = t.body.position.y - center.y;
-      const dist = Math.hypot(dx, dy);
-      // A body exactly at the centre takes the full blast (dist 0), not nothing.
-      if (dist > options.radius) continue;
-      const falloff = 1 - dist / options.radius;
-      const dir = dist < 1e-6 ? { x: 0, y: -1 } : { x: dx / dist, y: dy / dist };
+      const centerDist = Math.hypot(dx, dy);
+      // Nearest-surface distance: the circle radius for round bodies, the (rotated)
+      // bounds box for boxes. A blast centre inside the body reads 0 — full blast.
+      const edgeDist = t.body.circleRadius
+        ? Math.max(0, centerDist - t.body.circleRadius)
+        : Math.hypot(
+            Math.max(t.body.bounds.min.x - center.x, 0, center.x - t.body.bounds.max.x),
+            Math.max(t.body.bounds.min.y - center.y, 0, center.y - t.body.bounds.max.y),
+          );
+      if (edgeDist > options.radius) continue;
+      const falloff = 1 - edgeDist / options.radius;
+      // Push direction stays centre-to-centre: away from the blast, whatever part is nearest.
+      const dir = centerDist < 1e-6 ? { x: 0, y: -1 } : { x: dx / centerDist, y: dy / centerDist };
       // Mass-aware: lighter bodies get more shove. The clamp keeps stone moving (a
       // blast that ignores heavy bodies reads as a blast that did nothing) and stops a
       // feather bird from leaving the world outright.

@@ -137,8 +137,9 @@ Conversion, measured rather than assumed:
 - Impact damage is normalized: `0.3 * energy * multiplier / material.threshold`, so a
   multiplier changes a hit's cost proportionally (a heavy pig at the same aim spends ~1.6×).
 - Blast damage is **health points**, converted once: `damage * DAMAGE_SCALE` = 4.2 hp at the
-  centre, falling to 0 at radius 130; impulse is `9 * IMPULSE_SCALE` = 0.18 velocity at the
-  centre. That clears glass (0.5–2.4 hp) and chips wood (6 hp) without erasing a wood column.
+  nearest surface of a body, falling to 0 at radius 130 (D54); impulse is `9 * IMPULSE_SCALE`
+  = 13.5 velocity at the centre. That clears glass (0.5–2.4 hp) and chips wood (6 hp) without
+  erasing a wood column.
 - Detonation needs a hit against a block or bird with raw impact energy ≥ 40 (docs/adr.md
   D34). Measured on stage 02 with the winning aim: peak impact 54.6, one blast, pedestal gone.
 
@@ -290,6 +291,25 @@ Baseline before M23 was 2, 2, 2, 3, 3, 3 pigs; stage-02 costs one more pig now t
 survives the first blast, and stage-04 costs one fewer because glass gives way. No stage became
 unwinnable.
 
+**D54 re-measurement (blast radius to the nearest body surface, M34).** With the falloff measured
+to the nearest surface instead of the centre, the same impulse shoves more bodies harder, and
+`IMPULSE_SCALE` 2 broke `check:determinism` (4/144 mismatches, settle-step counts flipping between
+V8 builds — the D41 failure mode). 1.6 still mismatches (1/144); **1.5 is clean (0/144)** and is
+the shipped value. `scratch/bomb-top-probe.ts` (500×24 glass bar on three 30×220 wood posts, blast
+on the bar top): the centre post now takes 12.4 → 8.9 hp (previously untouched, centre distance
+134 > radius 130), the glass bar 9.0 → 4.8 hp; posts 145+ units away at their nearest edge are
+still out of reach. `scratch/blast-probe.ts` at 1.5: survivors move max 204 units (mean 105,
+peak 6.66 units/step). Winning plans re-derived with `scratch/greedy-probe.ts`:
+
+| stage | pigs used | plan |
+| --- | --- | --- |
+| stage-01 | 2/4 | 75@-20, 90@-10 |
+| stage-02 | 3/4 | 75@-5, 90@-10, 75@-20 |
+| stage-03 | 2/4 | 90@-15, 90@-10 |
+| stage-04 | 2/5 | 90@-25, 90@-20 |
+| stage-05 | 3/5 | 63@-35, 90@0, 90@-10 |
+| stage-06 | 2/5 | 90@-25, 90@-15 |
+
 ## M25 — stage-recipe engine (docs/adr.md D45)
 
 | constant | value | where | reason / measurement |
@@ -339,10 +359,10 @@ stages.
 
 | stage | bodies (incl. ground) | birds / ammo | nearest target gap | tallest structure | greedy clear |
 | --- | --- | --- | --- | --- | --- |
-| stage-07 | 37 | 7 / 5 | 1330 | 686 | 2 pigs: 75@-40, 75@-15 |
+| stage-07 | 37 | 7 / 5 | 1330 | 686 | 2 pigs: 75@-40, 90@-20 |
 | stage-08 | 51 | 8 / 5 | 1300 | 696 | 2 pigs: 90@-35, 90@-20 |
 | stage-09 | 30 | 6 / 5 | 1280 | 572 | 2 pigs: 90@-5, 75@-30 |
-| stage-10 | 38 | 9 / 6 | 1280 | 711 | 2 pigs: 90@-35, 90@-15 |
+| stage-10 | 38 | 9 / 6 | 1280 | 711 | 2 pigs: 90@-35, 90@-20 |
 
 Single-shot sweeps (`scratch/sweep-probe.ts`, 495 combinations per stage, pull 20…90 and angle
 −40°…40°) show that the long-range collapses are precise rather than automatic. Stages 08–10 have
@@ -352,13 +372,15 @@ and `tests/levels.test.ts` replays them within the authored ammo.
 | stage | one-pig clears | birds killed | max blocks gone | no block destroyed | partially damaged | settle timeouts |
 | --- | --- | --- | --- | --- | --- | --- |
 | stage-07 | 1 | 817/3465 | 22 | 291 | 250 | 64 |
-| stage-08 | 0 | 321/3960 | 9 | 290 | 212 | 61 |
+| stage-08 | 0 | 390/3960 | 14 | 290 | 251 | 62 |
 | stage-09 | 0 | 105/2970 | 7 | 450 | 242 | 22 |
 | stage-10 | 0 | 259/4455 | 16 | 402 | 282 | 88 |
 
 The initial drafts had one-pig clears on stages 07 and 09. `scratch/m35-replay.ts` attributed those
 to through-shots and cross-structure debris; the firebreaks reduced stage 07 to 1/495 one-pig clears
-and stage 09 to 0/495 without changing any physics constant.
+and stage 09 to 0/495 without changing any physics constant. After merging D54, all plans and
+sweeps were re-measured: stages 07 and 10 needed a new second arc (90@-20), stages 08 and 09 kept
+their plans, and the stage-08 sweep changed to the row above. Every stage still clears in two pigs.
 
 Each new stage has a separate recipe and section graph in `src/audio/tronStages.ts`: `Distant
 Thunder` (D mixolydian, 106 bpm), `Glass Meridian` (G dorian, 132), `Broken Causeway` (E phrygian,
