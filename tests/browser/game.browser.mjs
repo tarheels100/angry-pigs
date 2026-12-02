@@ -680,13 +680,14 @@ async function fireWinner(page) {
  * Sheltered stages need more than one pig, so winning in the browser means replaying a plan.
  */
 const PLANS = [
-  // Re-measured after M23 (softer glass, mass-aware blast at scale 2), matching tests/levels.test.ts.
+  // Re-measured after the blast radius moved to the nearest body surface with IMPULSE_SCALE 1.5
+  // (D54), matching tests/levels.test.ts.
   [[75, -20], [90, -10]],
-  [[63, -10], [90, -25], [90, 5]],
-  [[75, -20], [63, -45]],
-  [[90, -5], [75, -45]],
-  [[75, -25], [90, 0], [90, -10]],
-  [[75, -40], [90, -35], [90, -25]],
+  [[75, -5], [90, -10], [75, -20]],
+  [[90, -15], [90, -10]],
+  [[90, -25], [90, -20]],
+  [[63, -35], [90, 0], [90, -10]],
+  [[90, -25], [90, -15]],
 ];
 
 /** Fire the measured plan for a stage until it is won (docs/adr.md D26 allows shots while debris settles). */

@@ -137,8 +137,9 @@ Conversion, measured rather than assumed:
 - Impact damage is normalized: `0.3 * energy * multiplier / material.threshold`, so a
   multiplier changes a hit's cost proportionally (a heavy pig at the same aim spends ~1.6×).
 - Blast damage is **health points**, converted once: `damage * DAMAGE_SCALE` = 4.2 hp at the
-  centre, falling to 0 at radius 130; impulse is `9 * IMPULSE_SCALE` = 0.18 velocity at the
-  centre. That clears glass (0.5–2.4 hp) and chips wood (6 hp) without erasing a wood column.
+  nearest surface of a body, falling to 0 at radius 130 (D54); impulse is `9 * IMPULSE_SCALE`
+  = 13.5 velocity at the centre. That clears glass (0.5–2.4 hp) and chips wood (6 hp) without
+  erasing a wood column.
 - Detonation needs a hit against a block or bird with raw impact energy ≥ 40 (docs/adr.md
   D34). Measured on stage 02 with the winning aim: peak impact 54.6, one blast, pedestal gone.
 
@@ -289,6 +290,25 @@ shove moved the arcs, so `tests/levels.test.ts` and the browser `PLANS` mirror t
 Baseline before M23 was 2, 2, 2, 3, 3, 3 pigs; stage-02 costs one more pig now that its shelter
 survives the first blast, and stage-04 costs one fewer because glass gives way. No stage became
 unwinnable.
+
+**D54 re-measurement (blast radius to the nearest body surface, M34).** With the falloff measured
+to the nearest surface instead of the centre, the same impulse shoves more bodies harder, and
+`IMPULSE_SCALE` 2 broke `check:determinism` (4/144 mismatches, settle-step counts flipping between
+V8 builds — the D41 failure mode). 1.6 still mismatches (1/144); **1.5 is clean (0/144)** and is
+the shipped value. `scratch/bomb-top-probe.ts` (500×24 glass bar on three 30×220 wood posts, blast
+on the bar top): the centre post now takes 12.4 → 8.9 hp (previously untouched, centre distance
+134 > radius 130), the glass bar 9.0 → 4.8 hp; posts 145+ units away at their nearest edge are
+still out of reach. `scratch/blast-probe.ts` at 1.5: survivors move max 204 units (mean 105,
+peak 6.66 units/step). Winning plans re-derived with `scratch/greedy-probe.ts`:
+
+| stage | pigs used | plan |
+| --- | --- | --- |
+| stage-01 | 2/4 | 75@-20, 90@-10 |
+| stage-02 | 3/4 | 75@-5, 90@-10, 75@-20 |
+| stage-03 | 2/4 | 90@-15, 90@-10 |
+| stage-04 | 2/5 | 90@-25, 90@-20 |
+| stage-05 | 3/5 | 63@-35, 90@0, 90@-10 |
+| stage-06 | 2/5 | 90@-25, 90@-15 |
 
 ## M25 — stage-recipe engine (docs/adr.md D45)
 
